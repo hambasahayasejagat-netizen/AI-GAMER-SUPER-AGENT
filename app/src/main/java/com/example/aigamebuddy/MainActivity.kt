@@ -12,6 +12,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -73,7 +75,7 @@ class MainActivity : ComponentActivity() {
 
                 Surface(Modifier.fillMaxSize()) {
                     Column(
-                        Modifier.fillMaxSize().padding(16.dp),
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("AI Gamer Agent", style = MaterialTheme.typography.headlineSmall)
@@ -189,6 +191,8 @@ class MainActivity : ComponentActivity() {
                         ) { Text("Kirim Laporan Pengujian") }
 
                         Text("Memori sesi: ${ExperienceMemory.recentSummary()}")
+
+                        CalibrationDraftPanel()
                     }
                 }
             }
@@ -228,6 +232,119 @@ class MainActivity : ComponentActivity() {
             else -> {
                 service?.setAutoPlay(service.isAutoPlayEnabled(), text)
                 Toast.makeText(this, "Instruksi disimpan.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
+
+
+/**
+ * UI-only calibration draft. It deliberately has no persistence, frame-region
+ * setter, or gesture/control connection until live-frame previews and the
+ * complete validator are implemented and tested.
+ */
+@Composable
+private fun CalibrationDraftPanel() {
+    Text("Panel Kalibrasi Crypto Hex", style = MaterialTheme.typography.titleLarge)
+    Text(
+        "RANCANGAN — belum ada koordinat tersimpan. Semua batas harus diisi dari frame perangkat aktual.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Status: BELUM DIKALIBRASI", style = MaterialTheme.typography.titleMedium)
+            Text("Belum ada frame dan geometri lengkap yang tervalidasi.")
+            Text("Jika validasi gagal, status akan menjadi DITOLAK disertai alasan spesifik.")
+        }
+    }
+
+    Text("Batas region (koordinat ternormalisasi 0–1)", style = MaterialTheme.typography.titleMedium)
+    CalibrationBoundsDraft("Viewport permainan")
+    CalibrationBoundsDraft("Area skor")
+    CalibrationBoundsDraft("Area timer")
+    CalibrationBoundsDraft("Area pencarian papan")
+    CalibrationBoundsDraft("Area gabungan tiga slot")
+    CalibrationBoundsDraft("Slot tile kiri")
+    CalibrationBoundsDraft("Slot tile tengah")
+    CalibrationBoundsDraft("Slot tile kanan")
+
+    Text("Zona terlarang — setiap batas wajib dipetakan", style = MaterialTheme.typography.titleMedium)
+    CalibrationBoundsDraft("Status bar Android")
+    CalibrationBoundsDraft("Chrome / address bar")
+    CalibrationBoundsDraft("Antarmuka AI Gamer")
+    CalibrationBoundsDraft("Floating overlay")
+    CalibrationBoundsDraft("Banner iklan (mis. BC.GAME)")
+    CalibrationBoundsDraft("Navigasi bawah Android")
+
+    Text("Pratinjau crop dari frame terbaru", style = MaterialTheme.typography.titleMedium)
+    CalibrationCropPlaceholder("Skor")
+    CalibrationCropPlaceholder("Timer")
+    CalibrationCropPlaceholder("Slot kiri")
+    CalibrationCropPlaceholder("Slot tengah")
+    CalibrationCropPlaceholder("Slot kanan")
+
+    Text(
+        "Pratinjau aktual belum tersedia: layanan tangkap layar belum mengekspos bitmap frame terbaru ke UI. " +
+            "Tidak ada gambar contoh atau koordinat screenshot referensi yang digunakan sebagai pengganti.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    OutlinedButton(
+        onClick = { /* Intentionally disconnected in this design-only stage. */ },
+        enabled = false,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("Simpan kalibrasi — belum tersedia")
+    }
+    Text(
+        "Penyimpanan melalui setCryptoHexFrameRegions belum dihubungkan. Autopilot dan eksekusi gesture/drag tetap terpisah serta terkunci.",
+        style = MaterialTheme.typography.bodySmall
+    )
+}
+
+@Composable
+private fun CalibrationBoundsDraft(title: String) {
+    var left by remember(title) { mutableStateOf("") }
+    var top by remember(title) { mutableStateOf("") }
+    var right by remember(title) { mutableStateOf("") }
+    var bottom by remember(title) { mutableStateOf("") }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = left, onValueChange = { left = it }, label = { Text("Kiri") },
+                    modifier = Modifier.weight(1f), singleLine = true
+                )
+                OutlinedTextField(
+                    value = top, onValueChange = { top = it }, label = { Text("Atas") },
+                    modifier = Modifier.weight(1f), singleLine = true
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = right, onValueChange = { right = it }, label = { Text("Kanan") },
+                    modifier = Modifier.weight(1f), singleLine = true
+                )
+                OutlinedTextField(
+                    value = bottom, onValueChange = { bottom = it }, label = { Text("Bawah") },
+                    modifier = Modifier.weight(1f), singleLine = true
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalibrationCropPlaceholder(label: String) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text(label, style = MaterialTheme.typography.titleSmall)
+            Box(
+                Modifier.fillMaxWidth().height(64.dp),
+                contentAlignment = androidx.compose.ui.Alignment.Center
+            ) {
+                Text("Menunggu frame aktual dan batas valid")
             }
         }
     }
