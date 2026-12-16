@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private lateinit var projectionManager: MediaProjectionManager
@@ -56,6 +57,13 @@ class MainActivity : ComponentActivity() {
                 var command by remember { mutableStateOf("Amati permainan dan sarankan strategi terbaik.") }
                 var autoPlay by remember { mutableStateOf(false) }
                 var refresh by remember { mutableIntStateOf(0) }
+
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(750)
+                        refresh++
+                    }
+                }
 
                 onVoiceCommand = { spoken ->
                     command = spoken
