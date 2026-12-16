@@ -4,14 +4,21 @@ The application ID is intentionally fixed at `com.example.aigamebuddy`. Keep it 
 
 ## One-time signing key setup
 
-Create a private release keystore on a device you control. Do not commit it, attach it to an issue, or paste its passwords into chat.
+Create a private release keystore on a device you control. On Termux, install the Java toolchain first. Do not commit the keystore, attach it to an issue, or paste its passwords into chat.
 
 ```bash
-keytool -genkeypair -v \
-  -keystore ai-game-buddy-release.jks \
-  -alias ai-game-buddy \
+pkg update
+pkg install openjdk-17 coreutils
+mkdir -p "$HOME/ai-game-buddy-signing"
+cd "$HOME/ai-game-buddy-signing"
+keytool -genkeypair -v \\
+  -keystore ai-game-buddy-release.jks \\
+  -alias ai-game-buddy \\
   -keyalg RSA -keysize 2048 -validity 10000
+base64 -w 0 ai-game-buddy-release.jks
 ```
+
+Keep the generated Base64 output private; it is the value for the GitHub secret. `keytool` interactively asks for the keystore password, key password, and certificate details. Save both passwords securely. If `base64 -w 0` is unsupported, use `base64 ai-game-buddy-release.jks | tr -d '\\n'`.
 
 Choose and securely back up the keystore and both passwords. Losing this key prevents future in-place updates signed with the same identity.
 
