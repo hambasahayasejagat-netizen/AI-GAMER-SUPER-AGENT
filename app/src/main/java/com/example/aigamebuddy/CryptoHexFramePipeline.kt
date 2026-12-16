@@ -34,6 +34,11 @@ data class CryptoHexFrameRegions(
             !contains(gameViewport, boardSearch) || !contains(gameViewport, bottomSlotsSearch) ||
             slots.any { !contains(gameViewport, it) || !contains(bottomSlotsSearch, it) }
         ) return false
+        // The aggregate tray and all three individual slots must be below the board.
+        // Normalized Y increases downward; touching edges are allowed, overlap is not.
+        if (bottomSlotsSearch.top < boardSearch.bottom ||
+            slots.any { it.top < boardSearch.bottom }
+        ) return false
         // Slots must be strictly ordered left-to-right and must not overlap.
         if (!(leftTileSlot.right <= middleTileSlot.left &&
               middleTileSlot.right <= rightTileSlot.left)) return false
