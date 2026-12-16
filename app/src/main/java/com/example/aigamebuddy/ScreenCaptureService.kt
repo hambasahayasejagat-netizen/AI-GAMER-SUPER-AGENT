@@ -248,7 +248,6 @@ class ScreenCaptureService : Service() {
         running.set(false)
         latestFrame.set(null)
         latestOcr.set(null)
-        frameRegions.set(null)
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.setOnImageAvailableListener(null, null)
