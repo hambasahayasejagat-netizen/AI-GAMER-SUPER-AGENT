@@ -38,8 +38,8 @@ data class CryptoHexFrameRegions(
         if (!(leftTileSlot.right <= middleTileSlot.left &&
               middleTileSlot.right <= rightTileSlot.left)) return false
         // Every operational crop/region must remain clear of every forbidden area.
-        return (regions + forbiddenZones).let { all ->
-            regions.none { region -> forbiddenZones.any { forbidden -> intersects(region, forbidden) } }
+        return regions.none { region ->
+            forbiddenZones.any { forbidden -> intersects(region, forbidden) }
         }
     }
 
