@@ -1,7 +1,6 @@
 package com.example.aigamebuddy
 
 import android.graphics.Bitmap
-import android.graphics.Rect
 
 /**
  * Explicit per-device frame calibration. Values are normalized against the
@@ -28,9 +27,8 @@ data class CryptoHexFrameRegions(
         if (!contains(gameViewport, scoreHud) || !contains(gameViewport, timerHud) ||
             !contains(gameViewport, boardSearch) || !contains(gameViewport, bottomSlotsSearch)
         ) return false
-        return forbiddenZones.none { intersects(gameViewport, it) &&
-            (intersects(scoreHud, it) || intersects(timerHud, it) ||
-                intersects(boardSearch, it) || intersects(bottomSlotsSearch, it)) }
+        // Fail closed if any forbidden overlay/banner/navigation area touches the game viewport.
+        return forbiddenZones.none { intersects(gameViewport, it) }
     }
 
     fun crop(bitmap: Bitmap, region: NormalizedRect): Bitmap? {
