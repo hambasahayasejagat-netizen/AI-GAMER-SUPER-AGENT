@@ -26,6 +26,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.android.gms.tasks.Tasks
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -40,9 +41,11 @@ class ScreenCaptureService : Service() {
         private const val OCR_INTERVAL_MS = 1_500L
         private val latestFrame = AtomicReference<String?>(null)
         private val latestOcr = AtomicReference<CryptoHexOcrSnapshot?>(null)
+        private val frameRegions = AtomicReference<CryptoHexFrameRegions?>(null)
         private val running = AtomicBoolean(false)
         fun getLatestFrameBase64(): String? = latestFrame.get()
         fun getLatestOcrSnapshot(): CryptoHexOcrSnapshot? = latestOcr.get()
+        fun setCryptoHexFrameRegions(regions: CryptoHexFrameRegions?) { frameRegions.set(regions) }
         fun isRunning(): Boolean = running.get()
     }
 
@@ -145,25 +148,61 @@ class ScreenCaptureService : Service() {
 
                 val now = SystemClock.elapsedRealtime()
                 val recognizer = textRecognizer
-                if (recognizer != null && now - lastOcrAtMs >= OCR_INTERVAL_MS &&
+                val regions = frameRegions.get()
+                if (recognizer != null && regions != null &&
+                    regions.isValidFor(cropped.width, cropped.height) &&
+                    now - lastOcrAtMs >= OCR_INTERVAL_MS &&
                     ocrInFlight.compareAndSet(false, true)
                 ) {
                     lastOcrAtMs = now
-                    try {
-                        recognizer.process(InputImage.fromBitmap(cropped, 0))
-                            .addOnSuccessListener { visionText ->
-                                latestOcr.set(CryptoHexOcrParser.parse(visionText.text))
-                            }
-                            .addOnCompleteListener {
-                                if (!cropped.isRecycled) cropped.recycle()
-                                ocrInFlight.set(false)
-                            }
-                    } catch (_: Exception) {
-                        if (!cropped.isRecycled) cropped.recycle()
+                    val scoreCrop = regions.scoreCrop(cropped)
+                    val timerCrop = regions.timerCrop(cropped)
+                    if (scoreCrop == null || timerCrop == null) {
+                        scoreCrop?.recycle()
+                        timerCrop?.recycle()
+                        cropped.recycle()
+                        latestOcr.set(CryptoHexOcrParser.parse(""))
                         ocrInFlight.set(false)
+                    } else {
+                        try {
+                            val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop, 0))
+                            val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop, 0))
+                            Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener {
+                                try {
+                                    if (scoreTask.isSuccessful && timerTask.isSuccessful) {
+                                        val hudText = "Score ${scoreTask.result.text} Timer ${timerTask.result.text}"
+                                        // Board geometry is not yet detected, so GAMEPLAY remains unconfirmed.
+                                        latestOcr.set(
+                                            CryptoHexOcrParser.parse(
+                                                hudText,
+                                                gameHudValidated = true,
+                                                boardStructureConfirmed = false
+                                            )
+                                        )
+                                    } else {
+                                        latestOcr.set(CryptoHexOcrParser.parse(""))
+                                    }
+                                } catch (_: Exception) {
+                                    latestOcr.set(CryptoHexOcrParser.parse(""))
+                                } finally {
+                                    if (!scoreCrop.isRecycled) scoreCrop.recycle()
+                                    if (!timerCrop.isRecycled) timerCrop.recycle()
+                                    if (!cropped.isRecycled) cropped.recycle()
+                                    ocrInFlight.set(false)
+                                }
+                            }
+                        } catch (_: Exception) {
+                            if (!scoreCrop.isRecycled) scoreCrop.recycle()
+                            if (!timerCrop.isRecycled) timerCrop.recycle()
+                            if (!cropped.isRecycled) cropped.recycle()
+                            latestOcr.set(CryptoHexOcrParser.parse(""))
+                            ocrInFlight.set(false)
+                        }
                     }
                 } else {
+                    // Without an explicit device calibration, never OCR the full screen.
                     cropped.recycle()
+                    if (regions == null) latestOcr.set(CryptoHexOcrParser.parse(""))
                 }
             } catch (_: Exception) {
                 // Lewati frame yang gagal diproses.
@@ -209,6 +248,7 @@ class ScreenCaptureService : Service() {
         running.set(false)
         latestFrame.set(null)
         latestOcr.set(null)
+        frameRegions.set(null)
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.setOnImageAvailableListener(null, null)
