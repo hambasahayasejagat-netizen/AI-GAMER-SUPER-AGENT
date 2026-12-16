@@ -11,15 +11,20 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var projectionManager: MediaProjectionManager
@@ -245,106 +250,180 @@ class MainActivity : ComponentActivity() {
  */
 @Composable
 private fun CalibrationDraftPanel() {
-    Text("Panel Kalibrasi Crypto Hex", style = MaterialTheme.typography.titleLarge)
-    Text(
-        "RANCANGAN — belum ada koordinat tersimpan. Semua batas harus diisi dari frame perangkat aktual.",
-        style = MaterialTheme.typography.bodySmall
-    )
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Status: BELUM DIKALIBRASI", style = MaterialTheme.typography.titleMedium)
-            Text("Belum ada frame dan geometri lengkap yang tervalidasi.")
-            Text("Jika validasi gagal, status akan menjadi DITOLAK disertai alasan spesifik.")
+    val bounds = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    var preview by remember { mutableStateOf(FiveCropPreviewState()) }
+    var frameAvailable by remember { mutableStateOf(false) }
+    var validationStatus by remember { mutableStateOf("BELUM DIKALIBRASI") }
+    var validationReason by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val frame = ScreenCaptureService.getLatestFrameBitmapCopy()
+            frameAvailable = frame != null
+            if (frame == null) {
+                preview = FiveCropPreviewState()
+                validationStatus = "MENUNGGU FRAME"
+                validationReason = null
+            } else {
+                val values = bounds.toMap()
+                val width = frame.width
+                val height = frame.height
+                fun rect(title: String): NormalizedRect? {
+                    fun value(edge: String) = values["\${title}.\${edge}"]?.trim()?.toFloatOrNull()
+                    val l=value("left"); val t=value("top"); val r=value("right"); val b=value("bottom")
+                    return if (l != null && t != null && r != null && b != null) NormalizedRect(l,t,r,b) else null
+                }
+                val zoneTitles = mapOf(
+                    CalibrationForbiddenZone.ANDROID_STATUS_BAR to "Status bar Android",
+                    CalibrationForbiddenZone.CHROME_ADDRESS_BAR to "Chrome / address bar",
+                    CalibrationForbiddenZone.AI_GAMER_INTERFACE to "Antarmuka AI Gamer",
+                    CalibrationForbiddenZone.FLOATING_OVERLAY to "Floating overlay",
+                    CalibrationForbiddenZone.AD_BANNER to "Banner iklan (mis. BC.GAME)",
+                    CalibrationForbiddenZone.ANDROID_BOTTOM_NAVIGATION to "Navigasi bawah Android"
+                )
+                val draft = CalibrationDraftState(
+                    frameWidth=width, frameHeight=height,
+                    gameViewportNorm=rect("Viewport permainan"),
+                    scoreHudNorm=rect("Area skor"), timerHudNorm=rect("Area timer"),
+                    boardNorm=rect("Area pencarian papan"),
+                    aggregateSlotsNorm=rect("Area gabungan tiga slot"),
+                    slots=listOf(
+                        SlotBoundsInput(0,rect("Slot tile kiri")),
+                        SlotBoundsInput(1,rect("Slot tile tengah")),
+                        SlotBoundsInput(2,rect("Slot tile kanan"))
+                    ),
+                    forbiddenZones=zoneTitles.mapValues { (_, title) -> rect(title) }
+                )
+                val validation=CalibrationDraftValidator.validate(draft,width,height)
+                validationStatus=when(validation.status) {
+                    CalibrationUiStatus.UNCONFIGURED -> "BELUM LENGKAP"
+                    CalibrationUiStatus.VALID -> "VALID — PREVIEW SAJA"
+                    CalibrationUiStatus.REJECTED -> "DITOLAK"
+                }
+                validationReason=validation.rejectionReason
+                val regions=if(validation.canSave) CryptoHexFrameRegions(
+                    gameViewport=draft.gameViewportNorm!!, scoreHud=draft.scoreHudNorm!!,
+                    timerHud=draft.timerHudNorm!!, boardSearch=draft.boardNorm!!,
+                    bottomSlotsSearch=draft.aggregateSlotsNorm!!,
+                    leftTileSlot=draft.slots[0].boundsNorm!!,
+                    middleTileSlot=draft.slots[1].boundsNorm!!,
+                    rightTileSlot=draft.slots[2].boundsNorm!!,
+                    forbiddenZones=draft.forbiddenZones.values.filterNotNull().toList(),
+                    calibrationId="preview-only", calibratedFrameWidth=width, calibratedFrameHeight=height
+                ) else null
+
+                val next=withContext(Dispatchers.Default) {
+                    try {
+                        val crops=CryptoHexCropPreviewFactory.create(frame,regions)
+                        if(crops==null) FiveCropPreviewState(hasLiveFrame=true)
+                        else try {
+                            FiveCropPreviewState(
+                                hasLiveFrame=true,
+                                scoreCrop=crops.score.toComposeImageBitmap(),
+                                timerCrop=crops.timer.toComposeImageBitmap(),
+                                slotCrops=crops.slots.map { it.toComposeImageBitmap() }
+                            )
+                        } finally { crops.recycle() }
+                    } finally { if(!frame.isRecycled) frame.recycle() }
+                }
+                // Compose receives independent immutable pixel copies, not recyclable Android Bitmaps.
+                preview=next
+            }
+            delay(750)
         }
     }
 
-    Text("Batas region (koordinat ternormalisasi 0–1)", style = MaterialTheme.typography.titleMedium)
-    CalibrationBoundsDraft("Viewport permainan")
-    CalibrationBoundsDraft("Area skor")
-    CalibrationBoundsDraft("Area timer")
-    CalibrationBoundsDraft("Area pencarian papan")
-    CalibrationBoundsDraft("Area gabungan tiga slot")
-    CalibrationBoundsDraft("Slot tile kiri")
-    CalibrationBoundsDraft("Slot tile tengah")
-    CalibrationBoundsDraft("Slot tile kanan")
-
-    Text("Zona terlarang — setiap batas wajib dipetakan", style = MaterialTheme.typography.titleMedium)
-    CalibrationBoundsDraft("Status bar Android")
-    CalibrationBoundsDraft("Chrome / address bar")
-    CalibrationBoundsDraft("Antarmuka AI Gamer")
-    CalibrationBoundsDraft("Floating overlay")
-    CalibrationBoundsDraft("Banner iklan (mis. BC.GAME)")
-    CalibrationBoundsDraft("Navigasi bawah Android")
-
-    Text("Pratinjau crop dari frame terbaru", style = MaterialTheme.typography.titleMedium)
-    CalibrationCropPlaceholder("Skor")
-    CalibrationCropPlaceholder("Timer")
-    CalibrationCropPlaceholder("Slot kiri")
-    CalibrationCropPlaceholder("Slot tengah")
-    CalibrationCropPlaceholder("Slot kanan")
-
-    Text(
-        "Pratinjau aktual belum tersedia: layanan tangkap layar belum mengekspos bitmap frame terbaru ke UI. " +
-            "Tidak ada gambar contoh atau koordinat screenshot referensi yang digunakan sebagai pengganti.",
-        style = MaterialTheme.typography.bodySmall
-    )
-    OutlinedButton(
-        onClick = { /* Intentionally disconnected in this design-only stage. */ },
-        enabled = false,
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    Text("Panel Kalibrasi Crypto Hex",style=MaterialTheme.typography.titleLarge)
+    Text("Draf UI saja. Preview memakai dimensi frame MediaProjection aktual; tidak ada koordinat bawaan atau screenshot referensi.",style=MaterialTheme.typography.bodySmall)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text("Status: $validationStatus",style=MaterialTheme.typography.titleMedium)
+            Text(when {
+                !frameAvailable -> "Frame aktual belum tersedia. Aktifkan pengamatan layar."
+                preview.scoreCrop!=null -> "Lima crop dibuat dari satu snapshot frame yang sama."
+                else -> "Frame aktual tersedia; lima crop menunggu semua batas region valid."
+            })
+            validationReason?.let { Text("Alasan: $it",color=MaterialTheme.colorScheme.error) }
+        }
+    }
+    Text("Batas region (koordinat ternormalisasi 0–1)",style=MaterialTheme.typography.titleMedium)
+    CalibrationBoundsDraft("Viewport permainan",bounds)
+    CalibrationBoundsDraft("Area skor",bounds)
+    CalibrationBoundsDraft("Area timer",bounds)
+    CalibrationBoundsDraft("Area pencarian papan",bounds)
+    CalibrationBoundsDraft("Area gabungan tiga slot",bounds)
+    CalibrationBoundsDraft("Slot tile kiri",bounds)
+    CalibrationBoundsDraft("Slot tile tengah",bounds)
+    CalibrationBoundsDraft("Slot tile kanan",bounds)
+    Text("Zona terlarang — setiap batas wajib dipetakan",style=MaterialTheme.typography.titleMedium)
+    CalibrationBoundsDraft("Status bar Android",bounds)
+    CalibrationBoundsDraft("Chrome / address bar",bounds)
+    CalibrationBoundsDraft("Antarmuka AI Gamer",bounds)
+    CalibrationBoundsDraft("Floating overlay",bounds)
+    CalibrationBoundsDraft("Banner iklan (mis. BC.GAME)",bounds)
+    CalibrationBoundsDraft("Navigasi bawah Android",bounds)
+    FiveCropPreviewSection(preview)
+    OutlinedButton(onClick={ /* Preview-only stage. */ },enabled=false,modifier=Modifier.fillMaxWidth()) {
         Text("Simpan kalibrasi — belum tersedia")
     }
-    Text(
-        "Penyimpanan melalui setCryptoHexFrameRegions belum dihubungkan. Autopilot dan eksekusi gesture/drag tetap terpisah serta terkunci.",
-        style = MaterialTheme.typography.bodySmall
-    )
+    Text("Tidak memanggil setCryptoHexFrameRegions, tidak menyimpan kalibrasi, dan tidak menjalankan gesture/drag. Autopilot tetap terkunci.",style=MaterialTheme.typography.bodySmall)
+}
+
+private data class FiveCropPreviewState(
+    val hasLiveFrame:Boolean=false,
+    val scoreCrop:ImageBitmap?=null,
+    val timerCrop:ImageBitmap?=null,
+    val slotCrops:List<ImageBitmap?>=emptyList()
+)
+
+private fun android.graphics.Bitmap.toComposeImageBitmap():ImageBitmap {
+    require(!isRecycled && width>0 && height>0)
+    val pixels=IntArray(width*height)
+    getPixels(pixels,0,width,0,0,width,height)
+    return ImageBitmap(width,height).apply {
+        writePixels(pixels,bufferWidth=width,bufferHeight=height)
+    }
 }
 
 @Composable
-private fun CalibrationBoundsDraft(title: String) {
-    var left by remember(title) { mutableStateOf("") }
-    var top by remember(title) { mutableStateOf("") }
-    var right by remember(title) { mutableStateOf("") }
-    var bottom by remember(title) { mutableStateOf("") }
+private fun FiveCropPreviewSection(state:FiveCropPreviewState) {
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Text(if(state.hasLiveFrame) "Pratinjau Crop Frame Aktual" else "Pratinjau Crop (Menunggu Frame Aktual / Placeholder)",style=MaterialTheme.typography.titleSmall)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            CropSlotCard("HUD Skor",state.scoreCrop,64.dp,Modifier.weight(1f))
+            CropSlotCard("HUD Timer",state.timerCrop,64.dp,Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            for(i in 0..2) CropSlotCard("Slot \${i+1}",state.slotCrops.getOrNull(i),76.dp,Modifier.weight(1f))
+        }
+    }
+}
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = left, onValueChange = { left = it }, label = { Text("Kiri") },
-                    modifier = Modifier.weight(1f), singleLine = true
-                )
-                OutlinedTextField(
-                    value = top, onValueChange = { top = it }, label = { Text("Atas") },
-                    modifier = Modifier.weight(1f), singleLine = true
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = right, onValueChange = { right = it }, label = { Text("Kanan") },
-                    modifier = Modifier.weight(1f), singleLine = true
-                )
-                OutlinedTextField(
-                    value = bottom, onValueChange = { bottom = it }, label = { Text("Bawah") },
-                    modifier = Modifier.weight(1f), singleLine = true
-                )
+@Composable
+private fun CropSlotCard(title:String,bitmap:ImageBitmap?,height:androidx.compose.ui.unit.Dp,modifier:Modifier=Modifier) {
+    Column(modifier,verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Text(title,style=MaterialTheme.typography.labelMedium)
+        Card(Modifier.fillMaxWidth().height(height)) {
+            Box(Modifier.fillMaxSize(),contentAlignment=androidx.compose.ui.Alignment.Center) {
+                if(bitmap!=null) Image(bitmap=bitmap,contentDescription=title,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())
+                else Text("Placeholder",style=MaterialTheme.typography.labelSmall)
             }
         }
     }
 }
 
 @Composable
-private fun CalibrationCropPlaceholder(label: String) {
+private fun CalibrationBoundsDraft(title:String,values:androidx.compose.runtime.MutableStateMap<String,String>) {
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            Text(label, style = MaterialTheme.typography.titleSmall)
-            Box(
-                Modifier.fillMaxWidth().height(64.dp),
-                contentAlignment = androidx.compose.ui.Alignment.Center
-            ) {
-                Text("Menunggu frame aktual dan batas valid")
+        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text(title,style=MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(value=values["\${title}.left"]?:"",onValueChange={values["\${title}.left"]=it},label={Text("Kiri")},modifier=Modifier.weight(1f),singleLine=true)
+                OutlinedTextField(value=values["\${title}.top"]?:"",onValueChange={values["\${title}.top"]=it},label={Text("Atas")},modifier=Modifier.weight(1f),singleLine=true)
+            }
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(value=values["\${title}.right"]?:"",onValueChange={values["\${title}.right"]=it},label={Text("Kanan")},modifier=Modifier.weight(1f),singleLine=true)
+                OutlinedTextField(value=values["\${title}.bottom"]?:"",onValueChange={values["\${title}.bottom"]=it},label={Text("Bawah")},modifier=Modifier.weight(1f),singleLine=true)
             }
         }
     }
