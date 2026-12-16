@@ -85,3 +85,12 @@ transition to this permanent key may therefore require one uninstall/reinstall;
 after that one-time transition, future APK updates use the same key and retain
 app data during normal updates. If preserving existing app data is essential,
 do not uninstall until that data has been exported or confirmed disposable.
+
+
+## Reuse the established AI Game Vision signing identity
+
+The APK workflow now follows the signed-release pattern in `hambasahayasejagat-netizen/ai-game-vision`. It uses the same secret names: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`.
+
+For updates to install over an existing AI Gamer app, these secrets must contain the exact same keystore identity used to sign the currently installed APK. GitHub Actions secrets are repository-scoped and are not automatically shared from `ai-game-vision`. Add the same original keystore and credentials to this repository under **Settings → Secrets and variables → Actions**. Do not generate a different key if update compatibility is required.
+
+The workflow produces `app-release.apk` as the `ai-gamer-agent-release-apk` Actions artifact (downloaded inside a ZIP wrapper). The package ID remains `com.example.aigamebuddy`; `versionCode` increments with each GitHub Actions run. A signing mismatch with the installed APK cannot be repaired by Gradle configuration alone: Android requires the exact same signing certificate for in-place updates.
