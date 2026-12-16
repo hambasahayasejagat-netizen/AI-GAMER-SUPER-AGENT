@@ -38,7 +38,7 @@ android {
 
     buildTypes {
         getByName("debug") {
-            signingConfig = signingConfigs.getByName("stableDebug")
+            // Use the standard Android debug signing for debug builds.
         }
         getByName("release") {
             if (!hasReleaseSigning) {
