@@ -1,0 +1,193 @@
+package com.example.aigamebuddy
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.util.Base64
+import androidx.core.app.ServiceCompat
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+class ScreenCaptureService : Service() {
+    companion object {
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_RESULT_DATA = "extra_result_data"
+        const val ACTION_STOP = "com.example.aigamebuddy.STOP_CAPTURE"
+        private const val CHANNEL_ID = "screen_capture_channel"
+        private const val NOTIFICATION_ID = 1001
+        private val latestFrame = AtomicReference<String?>(null)
+        private val running = AtomicBoolean(false)
+        fun getLatestFrameBase64(): String? = latestFrame.get()
+        fun isRunning(): Boolean = running.get()
+    }
+
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var workerThread: HandlerThread? = null
+    private var workerHandler: Handler? = null
+
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            releaseCapture(stopProjection = false, removeNotification = true)
+            stopSelf()
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            releaseCapture()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            ?: Activity.RESULT_CANCELED
+        val resultData = readResultData(intent)
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        try {
+            createNotificationChannel()
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this, NOTIFICATION_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            startCapture(resultCode, resultData)
+        } catch (_: Exception) {
+            releaseCapture()
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readResultData(intent: Intent?): Intent? {
+        if (intent == null) return null
+        return if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+    }
+
+    private fun startCapture(resultCode: Int, resultData: Intent) {
+        releaseCapture(removeNotification = false)
+        val metrics = resources.displayMetrics
+        val width = (metrics.widthPixels / 2).coerceAtLeast(360)
+        val height = (metrics.heightPixels / 2).coerceAtLeast(640)
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val activeProjection = manager.getMediaProjection(resultCode, resultData)
+        projection = activeProjection
+        activeProjection.registerCallback(projectionCallback, Handler(mainLooper))
+
+        val thread = HandlerThread("AIGameFrameReader").apply { start() }
+        workerThread = thread
+        workerHandler = Handler(thread.looper)
+
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        imageReader = reader
+        reader.setOnImageAvailableListener({ source ->
+            val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+            try {
+                val plane = image.planes[0]
+                val pixelStride = plane.pixelStride
+                val paddedWidth = (plane.rowStride / pixelStride).coerceAtLeast(width)
+                val bitmap = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
+                bitmap.copyPixelsFromBuffer(plane.buffer)
+                val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
+                bitmap.recycle()
+                val jpeg = ByteArrayOutputStream().use { output ->
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 55, output)
+                    output.toByteArray()
+                }
+                cropped.recycle()
+                latestFrame.set(Base64.encodeToString(jpeg, Base64.NO_WRAP))
+            } catch (_: Exception) {
+                // Lewati frame yang gagal diproses.
+            } finally {
+                image.close()
+            }
+        }, workerHandler)
+
+        virtualDisplay = activeProjection.createVirtualDisplay(
+            "AIGamerScreen", width, height, metrics.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface, null, workerHandler
+        )
+        running.set(true)
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "AI Gamer Screen Capture", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder.setContentTitle("AI Gamer Agent aktif")
+            .setContentText("Pengamatan layar sedang berjalan")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun releaseCapture(
+        stopProjection: Boolean = true,
+        removeNotification: Boolean = true
+    ) {
+        running.set(false)
+        latestFrame.set(null)
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.setOnImageAvailableListener(null, null)
+        imageReader?.close()
+        imageReader = null
+        workerThread?.quitSafely()
+        workerThread = null
+        workerHandler = null
+        val oldProjection = projection
+        projection = null
+        if (stopProjection) oldProjection?.stop()
+        if (removeNotification) stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    override fun onDestroy() {
+        releaseCapture()
+        super.onDestroy()
+    }
+}
