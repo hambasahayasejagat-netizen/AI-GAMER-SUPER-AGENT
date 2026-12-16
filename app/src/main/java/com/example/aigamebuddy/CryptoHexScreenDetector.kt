@@ -3,16 +3,12 @@ package com.example.aigamebuddy
 import java.util.Locale
 
 /**
- * Conservative adapter between a future OCR/vision engine and CryptoHexAnalyzer.
- *
- * This class does not inspect pixels itself. A vision engine must supply OCR text,
- * pixel bounds and confidence values. Missing or uncertain detections fail closed.
+ * Conservative adapter between OCR and the Crypto Hex analyzer.
+ * Pixel/shape evidence is supplied by a separate vision provider; this class
+ * never invents geometry and requires all gameplay evidence from one frame.
  */
 data class PixelRect(
-    val left: Int,
-    val top: Int,
-    val right: Int,
-    val bottom: Int
+    val left: Int, val top: Int, val right: Int, val bottom: Int
 ) {
     fun isInside(width: Int, height: Int): Boolean =
         left >= 0 && top >= 0 && right <= width && bottom <= height &&
@@ -26,10 +22,8 @@ data class PixelRect(
 
     fun normalized(width: Int, height: Int): NormalizedRect =
         NormalizedRect(
-            left.toFloat() / width,
-            top.toFloat() / height,
-            right.toFloat() / width,
-            bottom.toFloat() / height
+            left.toFloat() / width, top.toFloat() / height,
+            right.toFloat() / width, bottom.toFloat() / height
         )
 
     fun overlaps(other: PixelRect): Boolean =
@@ -42,7 +36,7 @@ data class CryptoHexLayoutDetection(
     val frameHeight: Int,
     val boardBounds: PixelRect?,
     val boardConfidence: Float,
-    /** Slot keys must be 0, 1 and 2, from left to right. */
+    /** Slot keys must be 0, 1 and 2, from left to right. Empty slots still have bounds. */
     val tileSlotBounds: Map<Int, PixelRect>,
     val forbiddenBounds: List<PixelRect>
 )
@@ -54,74 +48,96 @@ data class CryptoHexScreenDetection(
     val reason: String
 )
 
-data class CryptoHexCalibrationResult(
-    val safeZones: CryptoHexSafeZones?,
-    val reason: String
-)
+data class CryptoHexCalibrationResult(val safeZones: CryptoHexSafeZones?, val reason: String)
 
 object CryptoHexScreenDetector {
-    private val menuTokens = listOf("crypto hex", "coinclick", "dr. hamster", "start")
-    private val instructionTokens = listOf("drag the", "onto the field", "how to play", "instructions")
-    private val resultTokens = listOf("game over", "your score", "play again", "result")
+    private val cryptoHexMenuTokens = listOf("crypto hex")
+    private val instructionTokens = listOf(
+        "controls", "drag the hexagonal tiles", "drag the", "onto the field",
+        "how to play", "instructions", "tap to collect"
+    )
+    private val resultTokens = listOf(
+        "you win", "game over", "your score", "play again", "claim reward",
+        "submitting", "result"
+    )
     private val cooldownTokens = listOf("wait", "cooldown", "try again")
-    private val gameplayTokens = emptyList<String>()
+    private val otherGameTokens = listOf("coinclick", "coin click", "dr. hamster", "dr hamster")
 
     /**
-     * Classifies from OCR text supplied by a separate OCR engine.
-     * Conflicting/weak text is UNKNOWN rather than guessed as gameplay.
+     * hasValidHud, hasHexBoard, and hasExactlyThreeSlots are independent,
+     * same-frame evidence flags. A HUD alone (including score + timer) never
+     * identifies Crypto Hex. UI states and other games take precedence.
      */
-    fun detectScreen(ocrText: String, timerSeconds: Int? = null, score: Int? = null, gameplayStructureConfirmed: Boolean = false): CryptoHexScreenDetection {
+    fun detectScreen(
+        ocrText: String,
+        timerSeconds: Int? = null,
+        score: Int? = null,
+        hasValidHud: Boolean = false,
+        hasHexBoard: Boolean = false,
+        hasExactlyThreeSlots: Boolean = false,
+        cryptoHexIdentityConfirmed: Boolean = false
+    ): CryptoHexScreenDetection {
         val text = ocrText.lowercase(Locale.ROOT)
             .replace(Regex("\\s+"), " ")
             .trim()
 
-        fun matches(tokens: List<String>) = tokens.count(text::contains)
-        val instructionHits = matches(instructionTokens)
-        val resultHits = matches(resultTokens)
-        val cooldownHits = matches(cooldownTokens)
-        val menuHits = matches(menuTokens)
-        val gameplayHits = matches(gameplayTokens)
+        fun hasAny(tokens: List<String>) = tokens.any(text::contains)
 
-        val ranked = listOf(
-            CryptoHexScreenType.INSTRUCTIONS to instructionHits,
-            CryptoHexScreenType.RESULT to resultHits,
-            CryptoHexScreenType.COOLDOWN to cooldownHits,
-            CryptoHexScreenType.MENU to menuHits,
-            CryptoHexScreenType.GAMEPLAY to gameplayHits
-        ).filter { it.second > 0 }.sortedByDescending { it.second }
+        if (hasAny(instructionTokens)) {
+            return CryptoHexScreenDetection(
+                CryptoHexScreenType.INSTRUCTIONS, timerSeconds, score,
+                "Layar instruksi/kontrol terdeteksi; gameplay tidak diaktifkan."
+            )
+        }
+        if (hasAny(cooldownTokens)) {
+            return CryptoHexScreenDetection(
+                CryptoHexScreenType.COOLDOWN, timerSeconds, score,
+                "Status menunggu/cooldown terdeteksi."
+            )
+        }
+        if (hasAny(resultTokens)) {
+            return CryptoHexScreenDetection(
+                CryptoHexScreenType.RESULT, timerSeconds, score,
+                "Layar hasil atau pengiriman hasil terdeteksi."
+            )
+        }
+        if (hasAny(otherGameTokens)) {
+            return CryptoHexScreenDetection(
+                CryptoHexScreenType.OTHER_GAME, timerSeconds, score,
+                "Identitas permainan lain terdeteksi; Crypto Hex tidak diasumsikan."
+            )
+        }
 
-        if (gameplayStructureConfirmed && timerSeconds != null && timerSeconds in 1..90) {
+        val validTimer = timerSeconds != null && timerSeconds in 1..90
+        if (hasValidHud && validTimer && cryptoHexIdentityConfirmed &&
+            hasHexBoard && hasExactlyThreeSlots
+        ) {
             return CryptoHexScreenDetection(
                 CryptoHexScreenType.GAMEPLAY, timerSeconds, score,
-                "HUD tervalidasi dan struktur papan dikonfirmasi oleh visi."
+                "HUD, papan heksagonal, dan tepat tiga slot dikonfirmasi pada frame yang sama."
             )
         }
 
-        val winner = ranked.firstOrNull()
-        if (winner == null || (ranked.size > 1 && ranked[0].second == ranked[1].second)) {
+        if (hasAny(cryptoHexMenuTokens)) {
             return CryptoHexScreenDetection(
-                CryptoHexScreenType.UNKNOWN, timerSeconds, score,
-                "Teks layar belum cukup jelas atau saling bertentangan."
+                CryptoHexScreenType.MENU, timerSeconds, score,
+                "Layar Crypto Hex teridentifikasi, tetapi bukti gameplay belum lengkap."
             )
         }
 
-        if (winner.first == CryptoHexScreenType.GAMEPLAY && (timerSeconds == null || timerSeconds <= 0)) {
-            return CryptoHexScreenDetection(
-                CryptoHexScreenType.UNKNOWN, timerSeconds, score,
-                "Teks mirip gameplay ditemukan, tetapi timer aktif belum terverifikasi."
-            )
+        val missing = buildList {
+            if (!hasValidHud || !validTimer) add("HUD valid")
+            if (!cryptoHexIdentityConfirmed) add("identitas Crypto Hex")
+            if (!hasHexBoard) add("papan heksagonal")
+            if (!hasExactlyThreeSlots) add("tepat tiga slot")
         }
-
         return CryptoHexScreenDetection(
-            winner.first, timerSeconds, score,
-            "Tipe layar dipilih dari kecocokan OCR; perlu konfirmasi visual untuk keputusan drag."
+            CryptoHexScreenType.UNKNOWN, timerSeconds, score,
+            "Bukti satu-frame belum lengkap: ${missing.joinToString()}."
         )
     }
 
-    /**
-     * Rebuilds normalized safe zones from each current frame. Never reuses old
-     * pixel coordinates after resolution or layout changes.
-     */
+    /** Rebuild normalized safe zones from each current frame; never reuses old pixel coordinates. */
     fun calibrate(layout: CryptoHexLayoutDetection): CryptoHexCalibrationResult {
         val width = layout.frameWidth
         val height = layout.frameHeight
@@ -146,23 +162,18 @@ object CryptoHexScreenDetector {
             return CryptoHexCalibrationResult(null, "Zona terlarang berada di luar frame.")
         }
 
-        val slots = layout.tileSlotBounds.toSortedMap()
-        val orderedSlots = slots.values.toList()
+        val orderedSlots = layout.tileSlotBounds.toSortedMap().values.toList()
         if (orderedSlots.zipWithNext().any { (leftSlot, rightSlot) ->
                 leftSlot.center(width, height).x >= rightSlot.center(width, height).x
             }
-        ) {
-            return CryptoHexCalibrationResult(null, "Urutan tiga slot tile tidak konsisten dari kiri ke kanan.")
-        }
+        ) return CryptoHexCalibrationResult(null, "Urutan tiga slot tile tidak konsisten dari kiri ke kanan.")
         if (orderedSlots.any { it.overlaps(board) }) {
             return CryptoHexCalibrationResult(null, "Area slot tile bertumpang tindih dengan area papan.")
         }
         if (orderedSlots.indices.any { index ->
                 orderedSlots.drop(index + 1).any { orderedSlots[index].overlaps(it) }
             }
-        ) {
-            return CryptoHexCalibrationResult(null, "Area tiga slot tile saling bertumpang tindih.")
-        }
+        ) return CryptoHexCalibrationResult(null, "Area tiga slot tile saling bertumpang tindih.")
 
         val safeZones = CryptoHexSafeZones(
             boardZone = board.normalized(width, height),
@@ -171,9 +182,7 @@ object CryptoHexScreenDetector {
             calibratedForFrameWidth = width,
             calibratedForFrameHeight = height
         )
-        if (!safeZones.isValid()) {
-            return CryptoHexCalibrationResult(null, "Validasi zona aman gagal.")
-        }
+        if (!safeZones.isValid()) return CryptoHexCalibrationResult(null, "Validasi zona aman gagal.")
         return CryptoHexCalibrationResult(
             safeZones,
             "Kalibrasi frame ini valid; zona terlarang diterapkan pada sumber dan tujuan drag."

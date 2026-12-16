@@ -1,7 +1,5 @@
 package com.example.aigamebuddy
 
-import java.util.Locale
-
 data class CryptoHexOcrSnapshot(
     val text: String,
     val screenDetection: CryptoHexScreenDetection,
@@ -9,9 +7,8 @@ data class CryptoHexOcrSnapshot(
 )
 
 /**
- * Conservative HUD parser. A generic full-screen OCR string is never enough
- * to establish gameplay; callers must first crop/validate the game HUD and
- * confirm board geometry through the separate vision pipeline.
+ * HUD parser. OCR score/timer are exposed only after the caller validates the
+ * HUD crop. Vision evidence remains separate and must describe the same frame.
  */
 object CryptoHexOcrParser {
     private const val MAX_ROUND_SECONDS = 90
@@ -22,26 +19,31 @@ object CryptoHexOcrParser {
         text: String,
         capturedAtMs: Long = System.currentTimeMillis(),
         gameHudValidated: Boolean = false,
-        boardStructureConfirmed: Boolean = false
+        cryptoHexIdentityConfirmed: Boolean = false,
+        boardStructureConfirmed: Boolean = false,
+        threeTileSlotsConfirmed: Boolean = false
     ): CryptoHexOcrSnapshot {
         val timer = if (gameHudValidated) {
             timerPattern.find(text)?.let { match ->
                 val minutes = match.groupValues[1].toIntOrNull()
                 val seconds = match.groupValues[2].toIntOrNull()
                 if (minutes != null && seconds != null && seconds in 0..59) {
-                    (minutes * 60 + seconds).takeIf { it in 0..MAX_ROUND_SECONDS }
+                    (minutes * 60 + seconds).takeIf { it in 1..MAX_ROUND_SECONDS }
                 } else null
             }
         } else null
         val score = if (gameHudValidated) {
-            scorePattern.find(text)?.groupValues?.get(1)
-                ?.replace(",", "")?.toIntOrNull()
+            scorePattern.find(text)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
         } else null
+        val hasValidHud = gameHudValidated && timer != null && score != null
         val detection = CryptoHexScreenDetector.detectScreen(
-            ocrText = text.lowercase(Locale.ROOT),
+            ocrText = text,
             timerSeconds = timer,
             score = score,
-            gameplayStructureConfirmed = gameHudValidated && boardStructureConfirmed
+            hasValidHud = hasValidHud,
+            hasHexBoard = boardStructureConfirmed,
+            hasExactlyThreeSlots = threeTileSlotsConfirmed,
+            cryptoHexIdentityConfirmed = cryptoHexIdentityConfirmed
         )
         return CryptoHexOcrSnapshot(text.trim(), detection, capturedAtMs)
     }

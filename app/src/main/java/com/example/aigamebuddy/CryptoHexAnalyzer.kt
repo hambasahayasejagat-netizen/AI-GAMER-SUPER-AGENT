@@ -7,7 +7,7 @@ package com.example.aigamebuddy
  * coordinates are assumed: a calibration must be measured for the device.
  * This analyzer never dispatches gestures.
  */
-enum class CryptoHexScreenType { MENU, INSTRUCTIONS, GAMEPLAY, COOLDOWN, RESULT, UNKNOWN }
+enum class CryptoHexScreenType { MENU, INSTRUCTIONS, GAMEPLAY, COOLDOWN, RESULT, OTHER_GAME, UNKNOWN }
 enum class CryptoHexDecisionStatus { WAIT, OBSERVE, NEED_RULE_VALIDATION, PROPOSAL_READY, REJECTED }
 
 data class NormalizedPoint(val x: Float, val y: Float) {
@@ -124,7 +124,8 @@ object CryptoHexAnalyzer {
             CryptoHexScreenType.MENU,
             CryptoHexScreenType.INSTRUCTIONS,
             CryptoHexScreenType.COOLDOWN,
-            CryptoHexScreenType.RESULT -> return CryptoHexDecision(
+            CryptoHexScreenType.RESULT,
+            CryptoHexScreenType.OTHER_GAME -> return CryptoHexDecision(
                 CryptoHexDecisionStatus.WAIT,
                 "Bukan gameplay aktif; tidak ada drag yang diusulkan."
             )
