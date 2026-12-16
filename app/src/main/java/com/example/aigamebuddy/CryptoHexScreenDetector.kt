@@ -90,6 +90,13 @@ object CryptoHexScreenDetector {
             CryptoHexScreenType.GAMEPLAY to gameplayHits
         ).filter { it.second > 0 }.sortedByDescending { it.second }
 
+        if (gameplayStructureConfirmed && timerSeconds != null && timerSeconds in 1..90) {
+            return CryptoHexScreenDetection(
+                CryptoHexScreenType.GAMEPLAY, timerSeconds, score,
+                "HUD tervalidasi dan struktur papan dikonfirmasi oleh visi."
+            )
+        }
+
         val winner = ranked.firstOrNull()
         if (winner == null || (ranked.size > 1 && ranked[0].second == ranked[1].second)) {
             return CryptoHexScreenDetection(
@@ -98,7 +105,7 @@ object CryptoHexScreenDetector {
             )
         }
 
-        if (gameplayStructureConfirmed && timerSeconds != null && timerSeconds in 1..90) {\n            return CryptoHexScreenDetection(CryptoHexScreenType.GAMEPLAY, timerSeconds, score, "HUD tervalidasi dan struktur papan dikonfirmasi oleh visi.")\n        }\n\n        if (winner.first == CryptoHexScreenType.GAMEPLAY && (timerSeconds == null || timerSeconds <= 0)) {
+        if (winner.first == CryptoHexScreenType.GAMEPLAY && (timerSeconds == null || timerSeconds <= 0)) {
             return CryptoHexScreenDetection(
                 CryptoHexScreenType.UNKNOWN, timerSeconds, score,
                 "Teks mirip gameplay ditemukan, tetapi timer aktif belum terverifikasi."
