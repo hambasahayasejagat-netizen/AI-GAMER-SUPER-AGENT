@@ -41,7 +41,7 @@ jobs:
           set +e
           for attempt in 1 2 3; do
             echo "Gradle build attempt ${attempt}/3"
-            gradle --no-daemon --refresh-dependencies :app:assembleDebug
+            gradle --no-daemon :app:assembleDebug
             result=$?
             if [ "$result" -eq 0 ]; then
               exit 0
