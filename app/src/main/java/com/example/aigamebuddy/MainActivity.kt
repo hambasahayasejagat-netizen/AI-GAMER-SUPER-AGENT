@@ -413,7 +413,7 @@ private fun CropSlotCard(title:String,bitmap:ImageBitmap?,height:androidx.compos
 }
 
 @Composable
-private fun CalibrationBoundsDraft(title:String,values:androidx.compose.runtime.MutableStateMap<String,String>) {
+private fun CalibrationBoundsDraft(title:String,values:androidx.compose.runtime.snapshots.SnapshotStateMap<String,String>) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text(title,style=MaterialTheme.typography.titleSmall)
