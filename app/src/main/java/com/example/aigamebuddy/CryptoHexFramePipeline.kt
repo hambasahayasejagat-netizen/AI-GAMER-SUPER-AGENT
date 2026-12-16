@@ -12,7 +12,12 @@ data class CryptoHexFrameRegions(
     val scoreHud: NormalizedRect,
     val timerHud: NormalizedRect,
     val boardSearch: NormalizedRect,
+    /** Aggregate bounds retained for preview/layout reference only. */
     val bottomSlotsSearch: NormalizedRect,
+    /** Individually calibrated slot bounds, ordered left to right. */
+    val leftTileSlot: NormalizedRect,
+    val middleTileSlot: NormalizedRect,
+    val rightTileSlot: NormalizedRect,
     val forbiddenZones: List<NormalizedRect>,
     val calibrationId: String,
     val calibratedFrameWidth: Int,
@@ -22,13 +27,20 @@ data class CryptoHexFrameRegions(
         if (calibrationId.isBlank() || width != calibratedFrameWidth ||
             height != calibratedFrameHeight || width <= 0 || height <= 0
         ) return false
-        val regions = listOf(gameViewport, scoreHud, timerHud, boardSearch, bottomSlotsSearch)
+        val slots = listOf(leftTileSlot, middleTileSlot, rightTileSlot)
+        val regions = listOf(gameViewport, scoreHud, timerHud, boardSearch, bottomSlotsSearch) + slots
         if (regions.any { !it.isValid() } || forbiddenZones.any { !it.isValid() }) return false
         if (!contains(gameViewport, scoreHud) || !contains(gameViewport, timerHud) ||
-            !contains(gameViewport, boardSearch) || !contains(gameViewport, bottomSlotsSearch)
+            !contains(gameViewport, boardSearch) || !contains(gameViewport, bottomSlotsSearch) ||
+            slots.any { !contains(gameViewport, it) || !contains(bottomSlotsSearch, it) }
         ) return false
-        // Fail closed if any forbidden overlay/banner/navigation area touches the game viewport.
-        return forbiddenZones.none { intersects(gameViewport, it) }
+        // Slots must be strictly ordered left-to-right and must not overlap.
+        if (!(leftTileSlot.right <= middleTileSlot.left &&
+              middleTileSlot.right <= rightTileSlot.left)) return false
+        // Every operational crop/region must remain clear of every forbidden area.
+        return (regions + forbiddenZones).let { all ->
+            regions.none { region -> forbiddenZones.any { forbidden -> intersects(region, forbidden) } }
+        }
     }
 
     fun crop(bitmap: Bitmap, region: NormalizedRect): Bitmap? {
@@ -44,6 +56,9 @@ data class CryptoHexFrameRegions(
     fun timerCrop(bitmap: Bitmap): Bitmap? = crop(bitmap, timerHud)
     fun boardCrop(bitmap: Bitmap): Bitmap? = crop(bitmap, boardSearch)
     fun slotsCrop(bitmap: Bitmap): Bitmap? = crop(bitmap, bottomSlotsSearch)
+    fun leftSlotCrop(bitmap: Bitmap): Bitmap? = crop(bitmap, leftTileSlot)
+    fun middleSlotCrop(bitmap: Bitmap): Bitmap? = crop(bitmap, middleTileSlot)
+    fun rightSlotCrop(bitmap: Bitmap): Bitmap? = crop(bitmap, rightTileSlot)
 
     private fun contains(outer: NormalizedRect, inner: NormalizedRect): Boolean =
         inner.left >= outer.left && inner.top >= outer.top &&
