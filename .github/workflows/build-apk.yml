@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-apk-${{ github.workflow }}-${{ github.ref }}
@@ -82,10 +82,11 @@ jobs:
           done
           exit "$result"
 
-      - name: Upload signed APK artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish signed APK directly to GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: ai-gamer-agent-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 14
+          tag_name: apk-build-${{ github.run_number }}
+          name: AI Gamer Agent APK - Build ${{ github.run_number }}
+          body: APK rilis bertanda tangan permanen untuk pemasangan langsung di Android.
+          files: app/build/outputs/apk/release/app-release.apk
+          fail_on_unmatched_files: true
