@@ -37,6 +37,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "com.example.aigamebuddy.STOP_CAPTURE"
         private const val CHANNEL_ID = "screen_capture_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val OCR_INTERVAL_MS = 1_500L
         private val latestFrame = AtomicReference<String?>(null)
         private val latestOcr = AtomicReference<CryptoHexOcrSnapshot?>(null)
         private val running = AtomicBoolean(false)
@@ -231,7 +232,4 @@ class ScreenCaptureService : Service() {
         super.onDestroy()
     }
 
-    private companion object {
-        const val OCR_INTERVAL_MS = 1_500L
-    }
 }
