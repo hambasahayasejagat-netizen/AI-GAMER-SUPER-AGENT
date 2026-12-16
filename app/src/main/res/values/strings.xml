@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">AI Gamer Agent</string>
+    <string name="accessibility_service_description">Kontrol game berbasis gestur yang hanya berjalan setelah diaktifkan pengguna.</string>
+</resources>
