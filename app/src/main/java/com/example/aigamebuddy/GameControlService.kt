@@ -25,16 +25,15 @@ class GameControlService : AccessibilityService() {
     companion object {
         // Keep gameplay automation locked until a real vision/decision engine is integrated.
         const val AI_DECISION_ENGINE_READY = false
+
+        @Volatile var instance: GameControlService? = null
+            private set
     }
+
     private val autopilot = AtomicBoolean(false)
 
     @Volatile private var currentGoal =
         "Amati permainan dan tunggu instruksi strategi dari pengguna."
-
-    companion object {
-        @Volatile var instance: GameControlService? = null
-            private set
-    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
