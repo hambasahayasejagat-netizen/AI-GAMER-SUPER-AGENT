@@ -29,19 +29,36 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Restore stable debug signing key
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_DEBUG_KEYSTORE_BASE64}" ]; then
+            echo "::error::Repository secret ANDROID_DEBUG_KEYSTORE_BASE64 is required for update-compatible APKs."
+            exit 1
+          fi
+          mkdir -p signing
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > signing/debug.keystore
+          chmod 600 signing/debug.keystore
+          keytool -list -keystore signing/debug.keystore -storepass android -alias androiddebugkey >/dev/null
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
           cache-read-only: false
 
-      - name: Build debug APK with transient-network retries
+      - name: Build debug APK with stable signature
         shell: bash
         run: |
           set +e
           for attempt in 1 2 3; do
             echo "Gradle build attempt ${attempt}/3"
-            gradle --no-daemon :app:assembleDebug
+            gradle --no-daemon :app:assembleDebug \
+              -PVERSION_CODE=${{ github.run_number }} \
+              -PVERSION_NAME=0.1.${{ github.run_number }}
             result=$?
             if [ "$result" -eq 0 ]; then
               exit 0
