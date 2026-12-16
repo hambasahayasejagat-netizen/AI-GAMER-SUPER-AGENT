@@ -17,6 +17,12 @@ android {
     }
 
     signingConfigs {
+        create("stableDebug") {
+            storeFile = rootProject.file("signing/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             storeFile = rootProject.file("signing/release.keystore")
             storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
@@ -26,7 +32,9 @@ android {
     }
 
     buildTypes {
-        getByName("debug")
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stableDebug")
+        }
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
