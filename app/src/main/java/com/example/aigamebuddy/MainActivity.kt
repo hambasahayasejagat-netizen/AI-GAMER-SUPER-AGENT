@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -315,7 +316,7 @@ private fun CalibrationDraftPanel() {
                 val next=withContext(Dispatchers.Default) {
                     try {
                         val crops=CryptoHexCropPreviewFactory.create(frame,regions)
-                        if(crops==null) FiveCropPreviewState(hasLiveFrame=true)
+                        if(crops==null) FiveCropPreviewState(hasLiveFrame=true, slotCrops=listOf(null,null,null))
                         else try {
                             FiveCropPreviewState(
                                 hasLiveFrame=true,
@@ -373,16 +374,15 @@ private data class FiveCropPreviewState(
     val hasLiveFrame:Boolean=false,
     val scoreCrop:ImageBitmap?=null,
     val timerCrop:ImageBitmap?=null,
-    val slotCrops:List<ImageBitmap?>=emptyList()
+    val slotCrops: List<ImageBitmap?> = listOf(null, null, null)
 )
 
-private fun android.graphics.Bitmap.toComposeImageBitmap():ImageBitmap {
-    require(!isRecycled && width>0 && height>0)
-    val pixels=IntArray(width*height)
-    getPixels(pixels,0,width,0,0,width,height)
-    return ImageBitmap(width,height).apply {
-        writePixels(pixels,bufferWidth=width,bufferHeight=height)
-    }
+private fun android.graphics.Bitmap.toComposeImageBitmap(): ImageBitmap {
+    require(!isRecycled && width > 0 && height > 0)
+    // Give Compose a distinct backing Bitmap. The temporary crop can then be recycled safely.
+    val composeOwnedCopy = copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+        ?: error("Unable to copy crop bitmap for Compose preview")
+    return composeOwnedCopy.asImageBitmap()
 }
 
 @Composable
