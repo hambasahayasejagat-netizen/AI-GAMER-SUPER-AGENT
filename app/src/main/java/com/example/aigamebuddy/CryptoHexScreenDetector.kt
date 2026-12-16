@@ -31,6 +31,10 @@ data class PixelRect(
             right.toFloat() / width,
             bottom.toFloat() / height
         )
+
+    fun overlaps(other: PixelRect): Boolean =
+        left < other.right && right > other.left &&
+            top < other.bottom && bottom > other.top
 }
 
 data class CryptoHexLayoutDetection(
@@ -135,10 +139,22 @@ object CryptoHexScreenDetector {
             return CryptoHexCalibrationResult(null, "Zona terlarang berada di luar frame.")
         }
 
-        val boardCenter = board.center(width, height)
-        val slotCenters = layout.tileSlotBounds.mapValues { (_, rect) -> rect.center(width, height) }
-        if (slotCenters.values.any { board.normalized(width, height).contains(it) }) {
-            return CryptoHexCalibrationResult(null, "Slot tile bertumpang tindih dengan area papan.")
+        val slots = layout.tileSlotBounds.toSortedMap()
+        val orderedSlots = slots.values.toList()
+        if (orderedSlots.zipWithNext().any { (leftSlot, rightSlot) ->
+                leftSlot.center(width, height).x >= rightSlot.center(width, height).x
+            }
+        ) {
+            return CryptoHexCalibrationResult(null, "Urutan tiga slot tile tidak konsisten dari kiri ke kanan.")
+        }
+        if (orderedSlots.any { it.overlaps(board) }) {
+            return CryptoHexCalibrationResult(null, "Area slot tile bertumpang tindih dengan area papan.")
+        }
+        if (orderedSlots.indices.any { index ->
+                orderedSlots.drop(index + 1).any { orderedSlots[index].overlaps(it) }
+            }
+        ) {
+            return CryptoHexCalibrationResult(null, "Area tiga slot tile saling bertumpang tindih.")
         }
 
         val safeZones = CryptoHexSafeZones(
