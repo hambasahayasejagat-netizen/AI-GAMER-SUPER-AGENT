@@ -79,7 +79,10 @@ class MainActivity : ComponentActivity() {
                         Text("AI Gamer Agent", style = MaterialTheme.typography.headlineSmall)
                         Text("Pengamatan layar: ${if (ScreenCaptureService.isRunning()) "Aktif" else "Nonaktif"}")
                         Text("Kontrol sentuh: ${if (GameControlService.instance != null) "Terhubung" else "Belum terhubung"}")
-                        Text("Autopilot: ${if (autoPlay) "ARMED (AI belum terhubung)" else "NONAKTIF"}")
+                        Text(
+                            "Autopilot: " + if (autoPlay) "AKTIF" else
+                                if (GameControlService.AI_DECISION_ENGINE_READY) "NONAKTIF" else "DIKUNCI — engine AI belum terhubung"
+                        )
                         Text("Penyegaran status: $refresh")
 
                         if (GameControlService.instance == null) {
@@ -110,6 +113,7 @@ class MainActivity : ComponentActivity() {
                             ) { Text("Perintah Suara") }
 
                             Button(
+                                enabled = autoPlay || GameControlService.AI_DECISION_ENGINE_READY,
                                 onClick = {
                                     if (autoPlay) {
                                         GameControlService.instance?.stopAutoPlay()
@@ -126,7 +130,12 @@ class MainActivity : ComponentActivity() {
                                     refresh++
                                 },
                                 modifier = Modifier.weight(1f)
-                            ) { Text(if (autoPlay) "Hentikan AI" else "Ambil Alih") }
+                            ) {
+                                Text(
+                                    if (autoPlay) "Hentikan AI" else
+                                        if (GameControlService.AI_DECISION_ENGINE_READY) "Ambil Alih" else "AI Belum Siap"
+                                )
+                            }
                         }
 
                         Button(
