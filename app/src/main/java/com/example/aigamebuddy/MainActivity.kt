@@ -147,6 +147,32 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("STOP DARURAT") }
 
+                        OutlinedButton(
+                            onClick = {
+                                val frame = ScreenCaptureService.getLatestFrameBase64()
+                                val report = buildString {
+                                    appendLine("AI GAMER AGENT - LAPORAN DIAGNOSTIK")
+                                    appendLine("Waktu: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())}")
+                                    appendLine("Pengamatan layar berjalan: ${ScreenCaptureService.isRunning()}")
+                                    appendLine("Frame tersedia: ${frame != null}")
+                                    appendLine("Ukuran frame terakhir (Base64 chars): ${frame?.length ?: 0}")
+                                    appendLine("Accessibility terhubung: ${GameControlService.instance != null}")
+                                    appendLine("Autopilot aktif: ${GameControlService.instance?.isAutoPlayEnabled() == true}")
+                                    appendLine("Perintah terakhir: $command")
+                                    appendLine("Memori sesi:")
+                                    appendLine(ExperienceMemory.recentSummary())
+                                    appendLine("Catatan: laporan ini tidak menyertakan gambar layar atau API key.")
+                                }
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Laporan Diagnostik AI Gamer")
+                                    putExtra(Intent.EXTRA_TEXT, report)
+                                }
+                                startActivity(Intent.createChooser(shareIntent, "Kirim laporan ke ChatGPT"))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Kirim Laporan Pengujian") }
+
                         Text("Memori sesi: ${ExperienceMemory.recentSummary()}")
                     }
                 }
