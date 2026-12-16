@@ -46,3 +46,42 @@ The workflow uses its monotonically increasing GitHub Actions run number as Andr
 ## Update compatibility
 
 Every release must use the same application ID and the same private signing key. Do not delete app data or uninstall the installed app for routine updates. Android will reject an update if its signing certificate differs or its version code is not higher.
+
+
+## Stable debug APK signing (for ZIP artifacts)
+
+The GitHub Actions debug workflow now requires one repository secret named
+`ANDROID_DEBUG_KEYSTORE_BASE64`. This keeps the debug APK signing identity
+constant across hosted runners and allows later debug APKs to update the same
+installation.
+
+Create a dedicated debug keystore once in GitHub Codespaces (no Termux):
+
+```bash
+mkdir -p "$HOME/ai-game-buddy-debug-signing"
+cd "$HOME/ai-game-buddy-debug-signing"
+keytool -genkeypair -v \
+  -keystore debug.keystore \
+  -alias androiddebugkey \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -storepass android -keypass android \
+  -dname "CN=Android Debug,O=AI Game Buddy,C=ID"
+base64 -w 0 debug.keystore
+```
+
+Copy the Base64 output into **Settings → Secrets and variables → Actions**
+as the single repository secret `ANDROID_DEBUG_KEYSTORE_BASE64`.
+Keep the original keystore backed up privately. Never commit it or post it
+in an issue or chat. The workflow validates the key before building and
+fails rather than silently producing an APK signed with a different key.
+
+Each workflow run uses its monotonically increasing GitHub run number as
+`versionCode`. The package ID remains `com.example.aigamebuddy`.
+
+**Important migration note:** APKs already installed from earlier hosted
+debug builds may have been signed with a different temporary key. Android
+cannot replace those installations with a new signing identity. The first
+transition to this permanent key may therefore require one uninstall/reinstall;
+after that one-time transition, future APK updates use the same key and retain
+app data during normal updates. If preserving existing app data is essential,
+do not uninstall until that data has been exported or confirmed disposable.
