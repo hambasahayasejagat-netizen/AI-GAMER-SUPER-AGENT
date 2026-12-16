@@ -64,13 +64,13 @@ object CryptoHexScreenDetector {
     private val instructionTokens = listOf("drag the", "onto the field", "how to play", "instructions")
     private val resultTokens = listOf("game over", "your score", "play again", "result")
     private val cooldownTokens = listOf("wait", "cooldown", "try again")
-    private val gameplayTokens = listOf("score", "00:", "time")
+    private val gameplayTokens = emptyList<String>()
 
     /**
      * Classifies from OCR text supplied by a separate OCR engine.
      * Conflicting/weak text is UNKNOWN rather than guessed as gameplay.
      */
-    fun detectScreen(ocrText: String, timerSeconds: Int? = null, score: Int? = null): CryptoHexScreenDetection {
+    fun detectScreen(ocrText: String, timerSeconds: Int? = null, score: Int? = null, gameplayStructureConfirmed: Boolean = false): CryptoHexScreenDetection {
         val text = ocrText.lowercase(Locale.ROOT)
             .replace(Regex("\\s+"), " ")
             .trim()
@@ -98,7 +98,7 @@ object CryptoHexScreenDetector {
             )
         }
 
-        if (winner.first == CryptoHexScreenType.GAMEPLAY && (timerSeconds == null || timerSeconds <= 0)) {
+        if (gameplayStructureConfirmed && timerSeconds != null && timerSeconds in 1..90) {\n            return CryptoHexScreenDetection(CryptoHexScreenType.GAMEPLAY, timerSeconds, score, "HUD tervalidasi dan struktur papan dikonfirmasi oleh visi.")\n        }\n\n        if (winner.first == CryptoHexScreenType.GAMEPLAY && (timerSeconds == null || timerSeconds <= 0)) {
             return CryptoHexScreenDetection(
                 CryptoHexScreenType.UNKNOWN, timerSeconds, score,
                 "Teks mirip gameplay ditemukan, tetapi timer aktif belum terverifikasi."
