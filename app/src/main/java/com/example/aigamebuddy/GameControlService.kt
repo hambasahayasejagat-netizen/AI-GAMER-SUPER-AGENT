@@ -22,6 +22,10 @@ object ExperienceMemory {
 }
 
 class GameControlService : AccessibilityService() {
+    companion object {
+        // Keep gameplay automation locked until a real vision/decision engine is integrated.
+        const val AI_DECISION_ENGINE_READY = false
+    }
     private val autopilot = AtomicBoolean(false)
 
     @Volatile private var currentGoal =
@@ -42,6 +46,15 @@ class GameControlService : AccessibilityService() {
 
     fun setAutoPlay(enabled: Boolean, goal: String? = null) {
         if (!goal.isNullOrBlank()) currentGoal = goal
+        if (enabled && !AI_DECISION_ENGINE_READY) {
+            autopilot.set(false)
+            ExperienceMemory.record(
+                "validasi",
+                "AUTOPILOT DIKUNCI",
+                "Engine AI penglihatan dan pengambilan keputusan belum terhubung."
+            )
+            return
+        }
         if (enabled && !ScreenCaptureService.isRunning()) {
             autopilot.set(false)
             ExperienceMemory.record("validasi", "AKTIVASI DITOLAK", "Pengamatan layar belum aktif.")
@@ -51,7 +64,7 @@ class GameControlService : AccessibilityService() {
         ExperienceMemory.record(
             "kontrol",
             if (enabled) "AUTOPILOT ARMED" else "AUTOPILOT OFF",
-            if (enabled) "Tujuan: $currentGoal. Engine AI belum terhubung." else "Aksi otomatis dihentikan."
+            if (enabled) "Tujuan: $currentGoal." else "Aksi otomatis dihentikan."
         )
     }
 
