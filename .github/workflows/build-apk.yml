@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build signed release APK
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -29,50 +29,63 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Restore stable debug signing key
-        env:
-          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -z "${ANDROID_DEBUG_KEYSTORE_BASE64}" ]; then
-            echo "::error::Repository secret ANDROID_DEBUG_KEYSTORE_BASE64 is required for update-compatible APKs."
-            exit 1
-          fi
-          mkdir -p signing
-          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > signing/debug.keystore
-          chmod 600 signing/debug.keystore
-          keytool -list -keystore signing/debug.keystore -storepass android -alias androiddebugkey >/dev/null
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
           cache-read-only: false
 
-      - name: Build debug APK with stable signature
+      - name: Validate permanent Android signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing permanent Android signing secret: ${name}"
+              exit 1
+            fi
+          done
+
+      - name: Restore permanent Android signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/android-signing"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-signing/release.jks"
+          test -s "$RUNNER_TEMP/android-signing/release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/android-signing/release.jks" -storepass "$KEYSTORE_PASSWORD" >/dev/null
+
+      - name: Build signed release APK with retries
+        env:
+          APP_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/android-signing/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         shell: bash
         run: |
           set +e
           for attempt in 1 2 3; do
-            echo "Gradle build attempt ${attempt}/3"
-            gradle --no-daemon :app:assembleDebug \
-              -PVERSION_CODE=${{ github.run_number }} \
-              -PVERSION_NAME=0.1.${{ github.run_number }}
+            echo "Release build attempt ${attempt}/3"
+            gradle --no-daemon :app:assembleRelease
             result=$?
-            if [ "$result" -eq 0 ]; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep $((attempt * 20))
-            fi
+            if [ "$result" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
           done
           exit "$result"
 
-      - name: Upload APK artifact
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ai-gamer-agent-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ai-gamer-agent-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
