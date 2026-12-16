@@ -49,7 +49,9 @@ data class CryptoHexFrameRegions(
     }
 
     fun crop(bitmap: Bitmap, region: NormalizedRect): Bitmap? {
-        if (!isValidFor(bitmap.width, bitmap.height) || !region.isValid()) return null
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0 ||
+            !isValidFor(bitmap.width, bitmap.height) || !region.isValid()
+        ) return null
         val left = (region.left * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
         val top = (region.top * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
         val right = (region.right * bitmap.width).toInt().coerceIn(left + 1, bitmap.width)
@@ -93,5 +95,47 @@ object CryptoHexFrameGate {
             !scoreHudDetected || !timerHudDetected
         ) return CryptoHexScreenLabel.UNKNOWN
         return CryptoHexScreenLabel.GAMEPLAY_CRYPTO_HEX
+    }
+}
+
+
+/**
+ * Owns five independent crop bitmaps created from one immutable frame snapshot.
+ * Call recycle() when replaced or when the UI leaves the preview lifecycle.
+ */
+data class CryptoHexCropPreviews(
+    val score: Bitmap,
+    val timer: Bitmap,
+    val slots: List<Bitmap>
+) {
+    fun recycle() {
+        listOf(score, timer) .plus(slots).forEach { if (!it.isRecycled) it.recycle() }
+    }
+}
+
+object CryptoHexCropPreviewFactory {
+    /** All five previews are produced atomically from the same compatible frame. */
+    fun create(frameSnapshot: Bitmap?, regions: CryptoHexFrameRegions?): CryptoHexCropPreviews? {
+        if (frameSnapshot == null || frameSnapshot.isRecycled ||
+            frameSnapshot.width <= 0 || frameSnapshot.height <= 0 ||
+            regions == null || !regions.isValidFor(frameSnapshot.width, frameSnapshot.height)
+        ) return null
+
+        val score = regions.scoreCrop(frameSnapshot) ?: return null
+        val timer = regions.timerCrop(frameSnapshot)
+        if (timer == null) {
+            score.recycle()
+            return null
+        }
+        val left = regions.leftSlotCrop(frameSnapshot)
+        val middle = regions.middleSlotCrop(frameSnapshot)
+        val right = regions.rightSlotCrop(frameSnapshot)
+        if (left == null || middle == null || right == null) {
+            listOfNotNull(left, middle, right).forEach { if (!it.isRecycled) it.recycle() }
+            score.recycle()
+            timer.recycle()
+            return null
+        }
+        return CryptoHexCropPreviews(score, timer, listOf(left, middle, right))
     }
 }
