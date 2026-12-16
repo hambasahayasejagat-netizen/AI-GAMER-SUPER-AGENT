@@ -19,8 +19,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Base64
 import androidx.core.app.ServiceCompat
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -33,8 +38,10 @@ class ScreenCaptureService : Service() {
         private const val CHANNEL_ID = "screen_capture_channel"
         private const val NOTIFICATION_ID = 1001
         private val latestFrame = AtomicReference<String?>(null)
+        private val latestOcr = AtomicReference<CryptoHexOcrSnapshot?>(null)
         private val running = AtomicBoolean(false)
         fun getLatestFrameBase64(): String? = latestFrame.get()
+        fun getLatestOcrSnapshot(): CryptoHexOcrSnapshot? = latestOcr.get()
         fun isRunning(): Boolean = running.get()
     }
 
@@ -43,6 +50,9 @@ class ScreenCaptureService : Service() {
     private var imageReader: ImageReader? = null
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
+    private var textRecognizer: TextRecognizer? = null
+    private val ocrInFlight = AtomicBoolean(false)
+    private var lastOcrAtMs = 0L
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -107,6 +117,8 @@ class ScreenCaptureService : Service() {
         projection = activeProjection
         activeProjection.registerCallback(projectionCallback, Handler(mainLooper))
 
+        textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
         val thread = HandlerThread("AIGameFrameReader").apply { start() }
         workerThread = thread
         workerHandler = Handler(thread.looper)
@@ -123,12 +135,35 @@ class ScreenCaptureService : Service() {
                 bitmap.copyPixelsFromBuffer(plane.buffer)
                 val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
                 bitmap.recycle()
+
                 val jpeg = ByteArrayOutputStream().use { output ->
                     cropped.compress(Bitmap.CompressFormat.JPEG, 55, output)
                     output.toByteArray()
                 }
-                cropped.recycle()
                 latestFrame.set(Base64.encodeToString(jpeg, Base64.NO_WRAP))
+
+                val now = SystemClock.elapsedRealtime()
+                val recognizer = textRecognizer
+                if (recognizer != null && now - lastOcrAtMs >= OCR_INTERVAL_MS &&
+                    ocrInFlight.compareAndSet(false, true)
+                ) {
+                    lastOcrAtMs = now
+                    try {
+                        recognizer.process(InputImage.fromBitmap(cropped, 0))
+                            .addOnSuccessListener { visionText ->
+                                latestOcr.set(CryptoHexOcrParser.parse(visionText.text))
+                            }
+                            .addOnCompleteListener {
+                                if (!cropped.isRecycled) cropped.recycle()
+                                ocrInFlight.set(false)
+                            }
+                    } catch (_: Exception) {
+                        if (!cropped.isRecycled) cropped.recycle()
+                        ocrInFlight.set(false)
+                    }
+                } else {
+                    cropped.recycle()
+                }
             } catch (_: Exception) {
                 // Lewati frame yang gagal diproses.
             } finally {
@@ -160,7 +195,7 @@ class ScreenCaptureService : Service() {
             Notification.Builder(this)
         }
         return builder.setContentTitle("AI Gamer Agent aktif")
-            .setContentText("Pengamatan layar sedang berjalan")
+            .setContentText("Pengamatan layar dan OCR offline sedang berjalan")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setOngoing(true)
             .build()
@@ -172,6 +207,7 @@ class ScreenCaptureService : Service() {
     ) {
         running.set(false)
         latestFrame.set(null)
+        latestOcr.set(null)
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.setOnImageAvailableListener(null, null)
@@ -180,6 +216,10 @@ class ScreenCaptureService : Service() {
         workerThread?.quitSafely()
         workerThread = null
         workerHandler = null
+        textRecognizer?.close()
+        textRecognizer = null
+        ocrInFlight.set(false)
+        lastOcrAtMs = 0L
         val oldProjection = projection
         projection = null
         if (stopProjection) oldProjection?.stop()
@@ -189,5 +229,9 @@ class ScreenCaptureService : Service() {
     override fun onDestroy() {
         releaseCapture()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val OCR_INTERVAL_MS = 1_500L
     }
 }
