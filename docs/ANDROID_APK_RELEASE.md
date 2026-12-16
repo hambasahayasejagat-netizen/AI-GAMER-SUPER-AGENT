@@ -2,44 +2,44 @@
 
 The application ID is intentionally fixed at `com.example.aigamebuddy`. Keep it unchanged for every update.
 
-## One-time signing key setup
+## One-time signing key setup using GitHub Codespaces
 
-Create a private release keystore on a device you control. On Termux, install the Java toolchain first. Do not commit the keystore, attach it to an issue, or paste its passwords into chat.
+No Termux installation is required. Use a GitHub Codespace opened from this repository. Do not commit the keystore, upload it to a public issue, or paste passwords into chat.
 
-```bash
-pkg update
-pkg install openjdk-17 coreutils
-mkdir -p "$HOME/ai-game-buddy-signing"
-cd "$HOME/ai-game-buddy-signing"
-keytool -genkeypair -v \\
-  -keystore ai-game-buddy-release.jks \\
-  -alias ai-game-buddy \\
-  -keyalg RSA -keysize 2048 -validity 10000
-base64 -w 0 ai-game-buddy-release.jks
-```
+1. Open the repository on GitHub.
+2. Select **Code → Codespaces → Create codespace on setup/android-foundation**.
+3. In the Codespaces terminal, install Java 17 if `keytool` is not available:
 
-Keep the generated Base64 output private; it is the value for the GitHub secret. `keytool` interactively asks for the keystore password, key password, and certificate details. Save both passwords securely. If `base64 -w 0` is unsupported, use `base64 ai-game-buddy-release.jks | tr -d '\\n'`.
+   ```bash
+   sudo apt-get update
+   sudo apt-get install -y openjdk-17-jdk
+   ```
 
-Choose and securely back up the keystore and both passwords. Losing this key prevents future in-place updates signed with the same identity.
+4. Create the keystore in the Codespace:
 
-For GitHub Actions, encode the keystore as one Base64 line:
+   ```bash
+   mkdir -p "$HOME/ai-game-buddy-signing"
+   cd "$HOME/ai-game-buddy-signing"
+   keytool -genkeypair -v \
+     -keystore ai-game-buddy-release.jks \
+     -alias ai-game-buddy \
+     -keyalg RSA -keysize 2048 -validity 10000
+   base64 -w 0 ai-game-buddy-release.jks
+   ```
 
-```bash
-base64 -w 0 ai-game-buddy-release.jks
-```
+5. Save the keystore file securely. Copy the Base64 output directly into the GitHub secret below. Do not share it in chat, an issue, a commit, or a pull request.
+6. In the repository, open **Settings → Secrets and variables → Actions → New repository secret** and add:
 
-In the repository's **Settings → Secrets and variables → Actions**, add these repository secrets:
+   - `ANDROID_KEYSTORE_BASE64`: the complete Base64 output
+   - `ANDROID_KEYSTORE_PASSWORD`: keystore password
+   - `ANDROID_KEY_ALIAS`: `ai-game-buddy`
+   - `ANDROID_KEY_PASSWORD`: key password
 
-- `ANDROID_KEYSTORE_BASE64`: the complete Base64 output
-- `ANDROID_KEYSTORE_PASSWORD`: keystore password
-- `ANDROID_KEY_ALIAS`: `ai-game-buddy` (or the alias you chose)
-- `ANDROID_KEY_PASSWORD`: key password
-
-Never put secret values in repository files or workflow logs.
+Keep a secure backup of the original `.jks` file and both passwords. Losing this key prevents future in-place updates signed with the same identity. Close/delete the Codespace after confirming your backup and secrets are saved.
 
 ## Publishing
 
-After all four secrets are configured, push a version tag such as `v0.1.0`. The release workflow builds a signed APK and attaches the raw `app-release.apk` file to a GitHub Release.
+After all four secrets are configured, publish a version tag such as `v0.1.0`. The release workflow builds a signed APK and attaches the raw `app-release.apk` file to a GitHub Release.
 
 The workflow uses its monotonically increasing GitHub Actions run number as Android `versionCode`, and the tag (without the leading `v`) as `versionName`.
 
