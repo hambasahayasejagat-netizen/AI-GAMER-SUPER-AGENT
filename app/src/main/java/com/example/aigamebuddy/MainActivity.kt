@@ -269,7 +269,7 @@ private fun CalibrationDraftPanel() {
                 val width = frame.width
                 val height = frame.height
                 fun rect(title: String): NormalizedRect? {
-                    fun value(edge: String) = values["\${title}.\${edge}"]?.trim()?.toFloatOrNull()
+                    fun value(edge: String) = values["${title}.${edge}"]?.trim()?.toFloatOrNull()
                     val l=value("left"); val t=value("top"); val r=value("right"); val b=value("bottom")
                     return if (l != null && t != null && r != null && b != null) NormalizedRect(l,t,r,b) else null
                 }
@@ -394,7 +394,7 @@ private fun FiveCropPreviewSection(state:FiveCropPreviewState) {
             CropSlotCard("HUD Timer",state.timerCrop,64.dp,Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            for(i in 0..2) CropSlotCard("Slot \${i+1}",state.slotCrops.getOrNull(i),76.dp,Modifier.weight(1f))
+            for(i in 0..2) CropSlotCard("Slot ${i+1}",state.slotCrops.getOrNull(i),76.dp,Modifier.weight(1f))
         }
     }
 }
@@ -418,12 +418,12 @@ private fun CalibrationBoundsDraft(title:String,values:androidx.compose.runtime.
         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text(title,style=MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(value=values["\${title}.left"]?:"",onValueChange={values["\${title}.left"]=it},label={Text("Kiri")},modifier=Modifier.weight(1f),singleLine=true)
-                OutlinedTextField(value=values["\${title}.top"]?:"",onValueChange={values["\${title}.top"]=it},label={Text("Atas")},modifier=Modifier.weight(1f),singleLine=true)
+                OutlinedTextField(value=values["${title}.left"]?:"",onValueChange={values["${title}.left"]=it},label={Text("Kiri")},modifier=Modifier.weight(1f),singleLine=true)
+                OutlinedTextField(value=values["${title}.top"]?:"",onValueChange={values["${title}.top"]=it},label={Text("Atas")},modifier=Modifier.weight(1f),singleLine=true)
             }
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(value=values["\${title}.right"]?:"",onValueChange={values["\${title}.right"]=it},label={Text("Kanan")},modifier=Modifier.weight(1f),singleLine=true)
-                OutlinedTextField(value=values["\${title}.bottom"]?:"",onValueChange={values["\${title}.bottom"]=it},label={Text("Bawah")},modifier=Modifier.weight(1f),singleLine=true)
+                OutlinedTextField(value=values["${title}.right"]?:"",onValueChange={values["${title}.right"]=it},label={Text("Kanan")},modifier=Modifier.weight(1f),singleLine=true)
+                OutlinedTextField(value=values["${title}.bottom"]?:"",onValueChange={values["${title}.bottom"]=it},label={Text("Bawah")},modifier=Modifier.weight(1f),singleLine=true)
             }
         }
     }
