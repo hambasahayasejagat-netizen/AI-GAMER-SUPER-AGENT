@@ -41,11 +41,18 @@ android {
             // Use the standard Android debug signing for debug builds.
         }
         getByName("release") {
-            if (!hasReleaseSigning) {
-                throw GradleException("Permanent Android release signing is required. Configure the GitHub Actions signing secrets.")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("stableRelease")
             }
-            signingConfig = signingConfigs.getByName("stableRelease")
             isMinifyEnabled = false
+        }
+    }
+
+    // Debug/unit-test tasks must configure without release credentials; release assembly must not.
+    gradle.taskGraph.whenReady {
+        val requestsRelease = allTasks.any { it.name.contains("Release", ignoreCase = true) }
+        if (requestsRelease && !hasReleaseSigning) {
+            throw GradleException("Permanent Android release signing is required. Configure the GitHub Actions signing secrets.")
         }
     }
 
