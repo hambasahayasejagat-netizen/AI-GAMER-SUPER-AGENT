@@ -39,11 +39,26 @@ class ScreenCaptureService : Service() {
         private const val CHANNEL_ID = "screen_capture_channel"
         private const val NOTIFICATION_ID = 1001
         private const val OCR_INTERVAL_MS = 1_500L
+        private const val PREVIEW_FRAME_INTERVAL_MS = 750L
+        private val previewFrameLock = Any()
+        private var latestPreviewFrame: Bitmap? = null
         private val latestFrame = AtomicReference<String?>(null)
         private val latestOcr = AtomicReference<CryptoHexOcrSnapshot?>(null)
         private val frameRegions = AtomicReference<CryptoHexFrameRegions?>(null)
         private val running = AtomicBoolean(false)
         fun getLatestFrameBase64(): String? = latestFrame.get()
+        /**
+         * Returns an owned copy. Callers may crop/recycle it without racing the
+         * capture worker, which retains and replaces its own immutable snapshot.
+         */
+        fun getLatestFrameBitmapCopy(): Bitmap? = synchronized(previewFrameLock) {
+            val frame = latestPreviewFrame
+            if (frame == null || frame.isRecycled || frame.width <= 0 || frame.height <= 0) {
+                null
+            } else {
+                frame.copy(Bitmap.Config.ARGB_8888, false)
+            }
+        }
         fun getLatestOcrSnapshot(): CryptoHexOcrSnapshot? = latestOcr.get()
         fun setCryptoHexFrameRegions(regions: CryptoHexFrameRegions?) { frameRegions.set(regions) }
         fun isRunning(): Boolean = running.get()
@@ -57,6 +72,7 @@ class ScreenCaptureService : Service() {
     private var textRecognizer: TextRecognizer? = null
     private val ocrInFlight = AtomicBoolean(false)
     private var lastOcrAtMs = 0L
+    private var lastPreviewFrameAtMs = 0L
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -147,6 +163,17 @@ class ScreenCaptureService : Service() {
                 latestFrame.set(Base64.encodeToString(jpeg, Base64.NO_WRAP))
 
                 val now = SystemClock.elapsedRealtime()
+                if (now - lastPreviewFrameAtMs >= PREVIEW_FRAME_INTERVAL_MS) {
+                    val snapshot = cropped.copy(Bitmap.Config.ARGB_8888, false)
+                    if (snapshot != null) {
+                        synchronized(previewFrameLock) {
+                            val previous = latestPreviewFrame
+                            latestPreviewFrame = snapshot
+                            if (previous != null && !previous.isRecycled) previous.recycle()
+                        }
+                        lastPreviewFrameAtMs = now
+                    }
+                }
                 val recognizer = textRecognizer
                 val regions = frameRegions.get()
                 if (recognizer != null && regions != null &&
@@ -260,6 +287,11 @@ class ScreenCaptureService : Service() {
         textRecognizer = null
         ocrInFlight.set(false)
         lastOcrAtMs = 0L
+        lastPreviewFrameAtMs = 0L
+        synchronized(previewFrameLock) {
+            latestPreviewFrame?.let { if (!it.isRecycled) it.recycle() }
+            latestPreviewFrame = null
+        }
         val oldProjection = projection
         projection = null
         if (stopProjection) oldProjection?.stop()
