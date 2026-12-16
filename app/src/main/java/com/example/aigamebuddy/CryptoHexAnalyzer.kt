@@ -1,17 +1,56 @@
 package com.example.aigamebuddy
 
 /**
- * Safe, offline analysis contract for Crypto Hex.
+ * Safe, offline Crypto Hex analysis contract.
  *
- * This module deliberately does not decode screenshots or dispatch gestures.
- * A future vision adapter must provide measured observations and validated
- * candidate placements before this planner can return an executable proposal.
+ * Coordinates are normalized to the captured frame (0..1). No screen
+ * coordinates are assumed: a calibration must be measured for the device.
+ * This analyzer never dispatches gestures.
  */
 enum class CryptoHexScreenType { MENU, INSTRUCTIONS, GAMEPLAY, COOLDOWN, RESULT, UNKNOWN }
 enum class CryptoHexDecisionStatus { WAIT, OBSERVE, NEED_RULE_VALIDATION, PROPOSAL_READY, REJECTED }
 
 data class NormalizedPoint(val x: Float, val y: Float) {
     fun isInsideUnitSquare(): Boolean = x in 0f..1f && y in 0f..1f
+}
+
+data class NormalizedRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    fun isValid(): Boolean =
+        left >= 0f && top >= 0f && right <= 1f && bottom <= 1f && left < right && top < bottom
+
+    fun contains(point: NormalizedPoint): Boolean =
+        isValid() && point.x >= left && point.x <= right && point.y >= top && point.y <= bottom
+}
+
+/**
+ * Must be calibrated against the actual captured screen.
+ * tileSlotZones keys must be exactly 0, 1, 2. Forbidden zones should cover
+ * the floating Android overlay, ad banner, and bottom navigation/system bar.
+ */
+data class CryptoHexSafeZones(
+    val boardZone: NormalizedRect,
+    val tileSlotZones: Map<Int, NormalizedRect>,
+    val forbiddenZones: List<NormalizedRect>,
+    val calibratedForFrameWidth: Int,
+    val calibratedForFrameHeight: Int
+) {
+    fun isValid(): Boolean =
+        boardZone.isValid() &&
+            tileSlotZones.keys == setOf(0, 1, 2) &&
+            tileSlotZones.values.all { it.isValid() } &&
+            forbiddenZones.all { it.isValid() } &&
+            calibratedForFrameWidth > 0 && calibratedForFrameHeight > 0
+
+    fun isForbidden(point: NormalizedPoint): Boolean =
+        forbiddenZones.any { it.contains(point) }
+
+    fun isSafeSource(slot: Int, point: NormalizedPoint): Boolean {
+        val zone = tileSlotZones[slot] ?: return false
+        return point.isInsideUnitSquare() && zone.contains(point) && !isForbidden(point)
+    }
+
+    fun isSafeDestination(point: NormalizedPoint): Boolean =
+        point.isInsideUnitSquare() && boardZone.contains(point) && !isForbidden(point)
 }
 
 data class CryptoHexTile(
@@ -26,7 +65,21 @@ data class CryptoHexPlacementCandidate(
     val destination: NormalizedPoint,
     val destinationIsValidCell: Boolean,
     val estimatedScoreGain: Int? = null,
-    val confidence: Float
+    val confidence: Float,
+    val colorMatchReason: String
+)
+
+/** Structured, reviewable drag proposal; it is not an instruction to execute. */
+data class CryptoHexDragProposal(
+    val action: String = "drag",
+    val startX: Float,
+    val startY: Float,
+    val endX: Float,
+    val endY: Float,
+    val dominantTileColor: String,
+    val reason: String,
+    val tileSlot: Int,
+    val estimatedScoreGain: Int?
 )
 
 data class CryptoHexObservation(
@@ -42,10 +95,7 @@ data class CryptoHexObservation(
 data class CryptoHexDecision(
     val status: CryptoHexDecisionStatus,
     val reason: String,
-    val tileSlot: Int? = null,
-    val dragFrom: NormalizedPoint? = null,
-    val dragTo: NormalizedPoint? = null,
-    val estimatedScoreGain: Int? = null
+    val proposal: CryptoHexDragProposal? = null
 )
 
 data class CryptoHexExperience(
@@ -67,6 +117,7 @@ object CryptoHexAnalyzer {
 
     fun decide(
         observation: CryptoHexObservation,
+        safeZones: CryptoHexSafeZones?,
         candidates: List<CryptoHexPlacementCandidate> = emptyList()
     ): CryptoHexDecision {
         when (observation.screenType) {
@@ -75,7 +126,7 @@ object CryptoHexAnalyzer {
             CryptoHexScreenType.COOLDOWN,
             CryptoHexScreenType.RESULT -> return CryptoHexDecision(
                 CryptoHexDecisionStatus.WAIT,
-                "Layar bukan gameplay aktif; tidak ada drag yang diusulkan."
+                "Bukan gameplay aktif; tidak ada drag yang diusulkan."
             )
             CryptoHexScreenType.UNKNOWN -> return CryptoHexDecision(
                 CryptoHexDecisionStatus.OBSERVE,
@@ -84,46 +135,63 @@ object CryptoHexAnalyzer {
             CryptoHexScreenType.GAMEPLAY -> Unit
         }
 
-        if (observation.timerSeconds != null && observation.timerSeconds <= 0) {
-            return CryptoHexDecision(CryptoHexDecisionStatus.WAIT, "Timer telah habis atau tidak aktif.")
+        if (observation.timerSeconds == null || observation.timerSeconds <= 0) {
+            return CryptoHexDecision(CryptoHexDecisionStatus.WAIT, "Timer tidak aktif atau belum terbaca.")
         }
         if (!observation.boardBoundsValid || observation.boardConfidence < MIN_BOARD_CONFIDENCE) {
             return CryptoHexDecision(CryptoHexDecisionStatus.OBSERVE, "Batas atau pembacaan papan belum cukup yakin.")
         }
+        if (safeZones == null || !safeZones.isValid()) {
+            return CryptoHexDecision(
+                CryptoHexDecisionStatus.OBSERVE,
+                "Kalibrasi zona aman belum tersedia; koordinat drag ditolak."
+            )
+        }
         if (observation.tiles.size != 3 || observation.tiles.map { it.slot }.toSet() != setOf(0, 1, 2)) {
-            return CryptoHexDecision(CryptoHexDecisionStatus.OBSERVE, "Tiga slot tile belum terdeteksi secara lengkap.")
+            return CryptoHexDecision(CryptoHexDecisionStatus.OBSERVE, "Tiga slot tile belum terdeteksi lengkap.")
         }
         if (!observation.rulesValidated) {
             return CryptoHexDecision(
                 CryptoHexDecisionStatus.NEED_RULE_VALIDATION,
-                "Aturan penempatan dan penggabungan Crypto Hex belum divalidasi dari beberapa langkah manual."
+                "Aturan penempatan dan penggabungan belum divalidasi melalui permainan manual."
             )
         }
 
-        val valid = candidates.filter { candidate ->
-            val tile = observation.tiles.firstOrNull { it.slot == candidate.tileSlot }
-            tile != null && tile.present &&
-                tile.center.isInsideUnitSquare() &&
-                candidate.destination.isInsideUnitSquare() &&
-                candidate.destinationIsValidCell &&
-                candidate.confidence >= MIN_CANDIDATE_CONFIDENCE &&
+        val valid = candidates.mapNotNull { candidate ->
+            val tile = observation.tiles.firstOrNull { it.slot == candidate.tileSlot } ?: return@mapNotNull null
+            val color = tile.topColor?.trim().orEmpty()
+            val sourceSafe = tile.present && safeZones.isSafeSource(tile.slot, tile.center)
+            val destinationSafe = candidate.destinationIsValidCell &&
+                safeZones.isSafeDestination(candidate.destination)
+            val confidenceSafe = candidate.confidence >= MIN_CANDIDATE_CONFIDENCE
+            val reasonPresent = candidate.colorMatchReason.isNotBlank()
+            if (sourceSafe && destinationSafe && confidenceSafe && reasonPresent && color.isNotBlank() &&
                 candidate.estimatedScoreGain != null
+            ) candidate to tile else null
         }
 
-        val best = valid.maxByOrNull { it.estimatedScoreGain ?: Int.MIN_VALUE }
+        val best = valid.maxByOrNull { it.first.estimatedScoreGain ?: Int.MIN_VALUE }
             ?: return CryptoHexDecision(
-                CryptoHexDecisionStatus.OBSERVE,
-                "Tidak ada kandidat drag yang lolos validasi sumber, tujuan, dan keyakinan."
+                CryptoHexDecisionStatus.REJECTED,
+                "Semua kandidat ditolak: sumber harus berada di salah satu dari 3 slot tile, tujuan di papan, dan keduanya di luar zona terlarang."
             )
-        val source = observation.tiles.first { it.slot == best.tileSlot }.center
 
+        val candidate = best.first
+        val tile = best.second
+        val proposal = CryptoHexDragProposal(
+            startX = tile.center.x,
+            startY = tile.center.y,
+            endX = candidate.destination.x,
+            endY = candidate.destination.y,
+            dominantTileColor = tile.topColor!!.trim(),
+            reason = candidate.colorMatchReason,
+            tileSlot = tile.slot,
+            estimatedScoreGain = candidate.estimatedScoreGain
+        )
         return CryptoHexDecision(
             CryptoHexDecisionStatus.PROPOSAL_READY,
-            "Simulasi menemukan kandidat; belum mengirim sentuhan ke perangkat.",
-            best.tileSlot,
-            source,
-            best.destination,
-            best.estimatedScoreGain
+            "Kandidat lolos zona aman. Ini hanya proposal simulasi; tidak ada sentuhan yang dikirim.",
+            proposal
         )
     }
 }
