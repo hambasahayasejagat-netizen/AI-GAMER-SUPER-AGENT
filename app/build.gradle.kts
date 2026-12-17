@@ -7,25 +7,32 @@ plugins {
 val robolectricSdk by configurations.creating
 
 val robolectricSdkDirectory = layout.buildDirectory.dir("robolectric-sdk")
-val robolectricSdkJarName = "android-all-instrumented-9-robolectric-4913185-2-i7.jar"
+val robolectricSdkJarNames = listOf(
+    "android-all-instrumented-9-robolectric-4913185-2-i7.jar",
+    "android-all-instrumented-15-robolectric-12650502-i7.jar"
+)
 
 val prepareRobolectricSdk by tasks.registering(Sync::class) {
-    from(robolectricSdk) {
-        // Make the exact Maven-style filename Robolectric's LocalDependencyResolver requests.
-        rename { robolectricSdkJarName }
-    }
+    // Preserve Maven artifact filenames so LocalDependencyResolver can find each exact SDK.
+    from(robolectricSdk)
     into(robolectricSdkDirectory)
 
     doLast {
-        val sdkJar = robolectricSdkDirectory.get().file(robolectricSdkJarName).asFile
-        if (!sdkJar.isFile || sdkJar.length() == 0L) {
-            val contents = robolectricSdkDirectory.get().asFile.listFiles()
-                ?.joinToString { it.name } ?: "<directory missing>"
+        val directory = robolectricSdkDirectory.get().asFile
+        val missing = robolectricSdkJarNames.filter { name ->
+            val jar = directory.resolve(name)
+            !jar.isFile || jar.length() == 0L
+        }
+        if (missing.isNotEmpty()) {
+            val contents = directory.listFiles()?.joinToString { it.name } ?: "<directory missing>"
             throw GradleException(
-                "Robolectric SDK jar missing or empty: ${sdkJar.absolutePath}; directory contents: ${contents}"
+                "Robolectric SDK jars missing or empty: ${missing.joinToString()}; directory contents: ${contents}"
             )
         }
-        logger.lifecycle("Prepared Robolectric SDK: ${sdkJar.name} (${sdkJar.length()} bytes)")
+        robolectricSdkJarNames.forEach { name ->
+            val jar = directory.resolve(name)
+            logger.lifecycle("Prepared Robolectric SDK: ${jar.name} (${jar.length()} bytes)")
+        }
     }
 }
 
@@ -118,5 +125,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     // Pin API 28's pre-instrumented framework jar; resolve it before tests run.
+    // Keep both exact SDK artifacts available to LocalDependencyResolver.
     robolectricSdk("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7")
+    robolectricSdk("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
