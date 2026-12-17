@@ -206,4 +206,21 @@ class CryptoHexHexLatticeGrouperTest {
         assertTrue(result.lattice.slotBounds.isEmpty())
     }
 
+    @Test fun movingTrackMayRejectButNeverCreateATraySlot() {
+        val board = surfaceBoardCandidates()
+        val stationary = trayCandidates().drop(1)
+        val frames = listOf(
+            surfaceScan(111L, board + stationary + CryptoHexEdgeCandidate(35, 185, 16, 12, 0.95f)),
+            surfaceScan(112L, board + stationary + CryptoHexEdgeCandidate(45, 185, 16, 12, 0.95f)),
+            surfaceScan(113L, board + stationary + CryptoHexEdgeCandidate(55, 185, 16, 12, 0.95f))
+        )
+
+        val result = CryptoHexHexLatticeGrouper.groupAcrossFrames(frames)
+
+        assertEquals(CryptoHexTemporalStatus.VALID, result.temporal.status)
+        assertTrue(result.temporal.movingTracks.isNotEmpty())
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.lattice.status)
+        assertTrue(result.lattice.slotBounds.isEmpty())
+    }
+
 }
