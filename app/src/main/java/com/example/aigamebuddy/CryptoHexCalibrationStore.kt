@@ -116,7 +116,6 @@ object CryptoHexCalibrationStore {
     private fun decode(json: JSONObject): CryptoHexFrameRegions? {
         if (json.optInt("schemaVersion", -1) != SCHEMA_VERSION) return null
         val forbidden = json.optJSONArray("forbiddenZones") ?: return null
-        if (forbidden.length() == 0) return null
         val forbiddenRects = (0 until forbidden.length()).map { index ->
             forbidden.optJSONObject(index)?.let(::readRect) ?: return null
         }
