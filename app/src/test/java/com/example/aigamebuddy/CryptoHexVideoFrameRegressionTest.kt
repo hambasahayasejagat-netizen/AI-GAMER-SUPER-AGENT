@@ -47,7 +47,14 @@ class CryptoHexVideoFrameRegressionTest {
         frames.forEach {
             assertEquals(352, it.width)
             assertEquals(800, it.height)
-            assertTrue("Expected pixel candidates on real gameplay frame ${it.frameId}", it.candidates.isNotEmpty())
+            assertTrue("Expected pixel candidates on real gameplay frame", it.candidates.isNotEmpty())
+            val surface = it.boardSurfaceBounds
+            assertTrue("Expected a board-shaped color surface on real gameplay pixels", surface != null)
+            assertTrue("Board surface must be inside the actual frame",
+                surface!!.isInside(it.width, it.height))
+            assertTrue("Board surface must occupy a substantial frame region",
+                surface.right - surface.left >= it.width * 0.55f &&
+                    surface.bottom - surface.top >= it.height * 0.25f)
         }
 
         // Emit independent per-frame geometry evidence before temporal aggregation.
@@ -98,6 +105,9 @@ class CryptoHexVideoFrameRegressionTest {
         assertEquals(800, grouped.lattice.frameHeight)
         assertEquals(setOf(0, 1, 2), grouped.lattice.slotBounds.keys)
         assertEquals(3, grouped.lattice.slotBounds.size)
+        assertTrue("Full board surface bounds must be present", grouped.lattice.boardBounds != null)
+        assertTrue("All slot bounds must be below the detected board surface",
+            grouped.lattice.slotBounds.values.all { it.top >= grouped.lattice.boardBounds!!.bottom })
         val slots = grouped.lattice.slotBounds.toSortedMap().values.toList()
         assertTrue("Slots must be ordered left-to-right", slots.zipWithNext().all { (a, b) -> a.right <= b.left })
         assertTrue("Board bounds must be present", grouped.lattice.boardBounds != null)
@@ -110,6 +120,10 @@ class CryptoHexVideoFrameRegressionTest {
         assertEquals(800, resultFrame.height)
         assertEquals(352, selectionFrame.width)
         assertEquals(800, selectionFrame.height)
+        assertTrue("Result frame must not contain a Crypto Hex board surface",
+            resultFrame.boardSurfaceBounds == null)
+        assertTrue("Selection frame must not contain a Crypto Hex board surface",
+            selectionFrame.boardSurfaceBounds == null)
 
         val resultOcr = readOcr("result-40.txt")
         val selectionOcr = readOcr("selection-2.txt")
