@@ -82,6 +82,9 @@ object CryptoHexHexLatticeGrouper {
         if (scan.frameId <= 0L || scan.width <= 0 || scan.height <= 0) {
             return unknown("Frame identity or dimensions are invalid.")
         }
+        if (scan.candidateLimitReached) {
+            return unknown("Batas kandidat extractor tercapai; bukti spasial mungkin terpotong sehingga geometri tidak dapat disahkan.")
+        }
         val candidates = scan.candidates.filter {
             it.centerX in 0 until scan.width && it.centerY in 0 until scan.height &&
                 it.radiusX >= 4 && it.radiusY >= 4 &&
