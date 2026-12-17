@@ -110,10 +110,22 @@ object CryptoHexHexLatticeGrouper {
             return horizontalNeighbor || verticalNeighbor
         }
 
-        val adjacency = Array(candidates.size) { mutableListOf<Int>() }
-        for (i in candidates.indices) {
-            for (j in i + 1 until candidates.size) {
-                if (neighbor(candidates[i], candidates[j])) {
+        // Restrict board-component discovery to the normalized gameplay field.
+        // The real 352x800 fixtures place browser chrome/HUD above this band and
+        // the three tray tiles below it. This is only a candidate-selection prior;
+        // it never emits coordinates and does not relax edge-support validation.
+        val boardCandidates = candidates.filter {
+            val normalizedY = it.centerY.toFloat() / scan.height.toFloat()
+            normalizedY in 0.22f..0.70f
+        }
+        if (boardCandidates.size < MIN_BOARD_CELLS) {
+            return unknown("Area permainan tidak memiliki cukup kandidat untuk membuktikan kisi papan.")
+        }
+
+        val adjacency = Array(boardCandidates.size) { mutableListOf<Int>() }
+        for (i in boardCandidates.indices) {
+            for (j in i + 1 until boardCandidates.size) {
+                if (neighbor(boardCandidates[i], boardCandidates[j])) {
                     adjacency[i].add(j)
                     adjacency[j].add(i)
                 }
@@ -121,7 +133,7 @@ object CryptoHexHexLatticeGrouper {
         }
         val visited = BooleanArray(candidates.size)
         val components = mutableListOf<List<Int>>()
-        for (start in candidates.indices) {
+        for (start in boardCandidates.indices) {
             if (visited[start]) continue
             val queue = ArrayDeque<Int>()
             val component = mutableListOf<Int>()
@@ -143,7 +155,7 @@ object CryptoHexHexLatticeGrouper {
         }
         val boardComponent = components.maxByOrNull { it.size }
             ?: return unknown("Tidak ditemukan kisi heksagonal terhubung yang cukup kuat.")
-        val board = boardComponent.map { candidates[it] }
+        val board = boardComponent.map { boardCandidates[it] }
         val boardBounds = PixelRect(
             board.minOf { it.centerX - it.radiusX },
             board.minOf { it.centerY - it.radiusY },
