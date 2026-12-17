@@ -75,7 +75,9 @@ object CryptoHexScreenDetector {
         hasValidHud: Boolean = false,
         hasHexBoard: Boolean = false,
         hasExactlyThreeSlots: Boolean = false,
-        cryptoHexIdentityConfirmed: Boolean = false
+        cryptoHexIdentityConfirmed: Boolean = false,
+        frameId: Long? = null,
+        visualEvidenceFrameId: Long? = null
     ): CryptoHexScreenDetection {
         val text = ocrText.lowercase(Locale.ROOT)
             .replace(Regex("\\s+"), " ")
@@ -108,8 +110,9 @@ object CryptoHexScreenDetector {
             )
         }
 
+        val sameFrameEvidence = frameId != null && visualEvidenceFrameId != null && frameId == visualEvidenceFrameId
         val validTimer = timerSeconds != null && timerSeconds in 1..90
-        if (hasValidHud && validTimer && cryptoHexIdentityConfirmed &&
+        if (hasValidHud && validTimer && sameFrameEvidence && cryptoHexIdentityConfirmed &&
             hasHexBoard && hasExactlyThreeSlots
         ) {
             return CryptoHexScreenDetection(
@@ -130,6 +133,7 @@ object CryptoHexScreenDetector {
             if (!cryptoHexIdentityConfirmed) add("identitas Crypto Hex")
             if (!hasHexBoard) add("papan heksagonal")
             if (!hasExactlyThreeSlots) add("tepat tiga slot")
+            if (!sameFrameEvidence) add("identitas frame OCR/visual yang sama")
         }
         return CryptoHexScreenDetection(
             CryptoHexScreenType.UNKNOWN, timerSeconds, score,
