@@ -60,7 +60,7 @@ class CryptoHexVideoFrameRegressionTest {
 
         val grouped = CryptoHexHexLatticeGrouper.groupAcrossFrames(frames)
         assertEquals(CryptoHexTemporalStatus.VALID, grouped.temporal.status)
-        assertEquals(CryptoHexLatticeStatus.VALID, grouped.lattice.status)
+        assertEquals("Real-frame lattice failed: ${grouped.lattice.reason}; latestCandidates=${frames.last().candidates.size}; persistent=${grouped.temporal.persistentCandidates.size}; movingTracks=${grouped.temporal.movingTracks.size}; selectedBoardCells=${grouped.lattice.boardCellCandidates.size}", CryptoHexLatticeStatus.VALID, grouped.lattice.status)
         assertEquals(3200L, grouped.lattice.frameId)
         assertEquals(352, grouped.lattice.frameWidth)
         assertEquals(800, grouped.lattice.frameHeight)
