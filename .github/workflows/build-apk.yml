@@ -51,7 +51,13 @@ jobs:
           ffmpeg -hide_banner -loglevel error -ss 32 -i "$RUNNER_TEMP/cryptohex-capture.mp4" -frames:v 1 -q:v 3 app/src/test/resources/cryptohex-video-fixtures/gameplay-32.jpg -y
           ffmpeg -hide_banner -loglevel error -ss 40 -i "$RUNNER_TEMP/cryptohex-capture.mp4" -frames:v 1 -q:v 3 app/src/test/resources/cryptohex-video-fixtures/result-40.jpg -y
           ffmpeg -hide_banner -loglevel error -ss 2 -i "$RUNNER_TEMP/cryptohex-capture.mp4" -frames:v 1 -q:v 3 app/src/test/resources/cryptohex-video-fixtures/selection-2.jpg -y
-          identify app/src/test/resources/cryptohex-video-fixtures/*.jpg
+          for frame in app/src/test/resources/cryptohex-video-fixtures/*.jpg; do
+            test -s "$frame"
+            dimensions="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$frame")"
+            test "$dimensions" = "352x800"
+            echo "Fixture ready: $(basename "$frame") ($dimensions)"
+          done
+          test "$(find app/src/test/resources/cryptohex-video-fixtures -maxdepth 1 -type f -name '*.jpg' | wc -l)" -eq 5
 
       - name: Run frame geometry and crop unit tests
         run: gradle --no-daemon --no-parallel :app:testDebugUnitTest
