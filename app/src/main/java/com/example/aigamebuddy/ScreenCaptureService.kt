@@ -204,7 +204,7 @@ class ScreenCaptureService : Service() {
                             val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop, 0))
                             Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener {
                                 try {
-                                    if (ocrCycleGuard.isCurrent(request)) {
+                                    if (ocrCycleGuard.isCurrent(request) && frameRegions.get() === regions) {
                                         try {
                                             if (scoreTask.isSuccessful && timerTask.isSuccessful) {
                                                 val hudText = "Score ${scoreTask.result.text} Timer ${timerTask.result.text}"
@@ -248,7 +248,7 @@ class ScreenCaptureService : Service() {
                 } else {
                     // Without an explicit device calibration, never OCR the full screen.
                     cropped.recycle()
-                    if (regions == null) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
+                    if (regions == null || !regions.isValidFor(cropped.width, cropped.height)) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
                 }
             } catch (_: Exception) {
                 // Lewati frame yang gagal diproses.
