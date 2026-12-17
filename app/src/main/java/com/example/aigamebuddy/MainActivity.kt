@@ -175,6 +175,10 @@ class MainActivity : ComponentActivity() {
                                     appendLine("Frame tersedia: ${frame != null}")
                                     appendLine("Frame ID tangkapan terbaru: ${ScreenCaptureService.getLatestFrameId()}")
                                     appendLine("Kalibrasi sementara aktif: ${ScreenCaptureService.hasCryptoHexFrameRegions()}")
+                                    val calibrationDiagnostic = CalibrationRuntimeDiagnostics.snapshot()
+                                    appendLine("Status draft kalibrasi: ${calibrationDiagnostic.draftStatus}")
+                                    appendLine("Alasan / detail kalibrasi: ${calibrationDiagnostic.reason}")
+                                    appendLine("Region diterapkan ke layanan: ${calibrationDiagnostic.serviceApplied}")
                                     appendLine("Ukuran frame terakhir (Base64 chars): ${frame?.length ?: 0}")
                                     val ocr = ScreenCaptureService.getLatestOcrSnapshot()
                                     appendLine("OCR offline tersedia: ${ocr != null}")
@@ -276,7 +280,14 @@ private fun CalibrationDraftPanel() {
     var validationReason by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
-        onDispose { ScreenCaptureService.setCryptoHexFrameRegions(null) }
+        onDispose {
+            ScreenCaptureService.setCryptoHexFrameRegions(null)
+            CalibrationRuntimeDiagnostics.update(
+                "PANEL_DITUTUP",
+                "Panel keluar dari komposisi; region sementara dibersihkan.",
+                ScreenCaptureService.hasCryptoHexFrameRegions()
+            )
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -286,8 +297,12 @@ private fun CalibrationDraftPanel() {
             if (frame == null) {
                 preview = FiveCropPreviewState()
                 validationStatus = "MENUNGGU FRAME"
-                validationReason = null
+                validationReason = "Belum ada frame aktual dari MediaProjection."
                 ScreenCaptureService.setCryptoHexFrameRegions(null)
+                CalibrationRuntimeDiagnostics.update(
+                    "MENUNGGU_FRAME", validationReason!!,
+                    ScreenCaptureService.hasCryptoHexFrameRegions()
+                )
             } else {
                 val values = bounds.toMap()
                 val width = frame.width
@@ -338,6 +353,17 @@ private fun CalibrationDraftPanel() {
                 // Feed only a fully validated, frame-size-matched draft to OCR.
                 // The service preserves equal instances to avoid invalidating in-flight OCR.
                 ScreenCaptureService.setCryptoHexFrameRegions(regions)
+                val serviceApplied = ScreenCaptureService.hasCryptoHexFrameRegions()
+                val handoffReason = when {
+                    !validation.canSave -> validation.rejectionReason ?: "Draft belum lengkap atau ditolak."
+                    serviceApplied -> "Draft valid dan region sementara terdeteksi pada ScreenCaptureService."
+                    else -> "Draft valid, tetapi pemeriksaan balik layanan tidak menemukan region."
+                }
+                CalibrationRuntimeDiagnostics.update(
+                    validation.status.name,
+                    handoffReason,
+                    serviceApplied
+                )
 
                 val next=withContext(Dispatchers.Default) {
                     try {
@@ -364,13 +390,17 @@ private fun CalibrationDraftPanel() {
     Text("Kalibrasi sementara hanya di memori. Preview dan OCR memakai frame MediaProjection aktual; tidak ada koordinat bawaan atau screenshot referensi.",style=MaterialTheme.typography.bodySmall)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text("Status: $validationStatus",style=MaterialTheme.typography.titleMedium)
+            Text("Status draft: $validationStatus",style=MaterialTheme.typography.titleMedium)
+            Text("Status layanan: ${if (ScreenCaptureService.hasCryptoHexFrameRegions()) "REGION AKTIF" else "BELUM AKTIF"}")
             Text(when {
                 !frameAvailable -> "Frame aktual belum tersedia. Aktifkan pengamatan layar."
                 preview.scoreCrop!=null -> "Lima crop dibuat dari satu snapshot frame yang sama."
                 else -> "Frame aktual tersedia; lima crop menunggu semua batas region valid."
             })
-            validationReason?.let { Text("Alasan: $it",color=MaterialTheme.colorScheme.error) }
+            validationReason?.let { Text("Detail: $it",color=MaterialTheme.colorScheme.error) }
+            if (validationStatus == "VALID — PREVIEW SAJA" && !ScreenCaptureService.hasCryptoHexFrameRegions()) {
+                Text("Pemeriksaan balik layanan gagal menemukan region.",color=MaterialTheme.colorScheme.error)
+            }
         }
     }
     Text("Batas region (koordinat ternormalisasi 0–1)",style=MaterialTheme.typography.titleMedium)
