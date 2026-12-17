@@ -3,12 +3,16 @@ package com.example.aigamebuddy
 data class CryptoHexOcrSnapshot(
     val text: String,
     val screenDetection: CryptoHexScreenDetection,
-    val capturedAtMs: Long
+    val capturedAtMs: Long,
+    val frameId: Long = 0L,
+    val requestId: Long? = null,
+    val status: CryptoHexOcrStatus = if (text.isBlank()) CryptoHexOcrStatus.EMPTY else CryptoHexOcrStatus.SUCCESS,
+    val errorMessage: String? = null
 )
 
 /**
  * HUD parser. OCR score/timer are exposed only after the caller validates the
- * HUD crop. Vision evidence remains separate and must describe the same frame.
+ * HUD crop. Visual evidence is accepted only when its frame identity matches.
  */
 object CryptoHexOcrParser {
     private const val MAX_ROUND_SECONDS = 90
@@ -21,8 +25,14 @@ object CryptoHexOcrParser {
         gameHudValidated: Boolean = false,
         cryptoHexIdentityConfirmed: Boolean = false,
         boardStructureConfirmed: Boolean = false,
-        threeTileSlotsConfirmed: Boolean = false
+        threeTileSlotsConfirmed: Boolean = false,
+        frameId: Long = 0L,
+        requestId: Long? = null,
+        visualEvidenceFrameId: Long? = null,
+        status: CryptoHexOcrStatus = if (text.isBlank()) CryptoHexOcrStatus.EMPTY else CryptoHexOcrStatus.SUCCESS,
+        errorMessage: String? = null
     ): CryptoHexOcrSnapshot {
+        val sameFrameEvidence = visualEvidenceFrameId != null && visualEvidenceFrameId == frameId
         val timer = if (gameHudValidated) {
             timerPattern.find(text)?.let { match ->
                 val minutes = match.groupValues[1].toIntOrNull()
@@ -41,10 +51,30 @@ object CryptoHexOcrParser {
             timerSeconds = timer,
             score = score,
             hasValidHud = hasValidHud,
-            hasHexBoard = boardStructureConfirmed,
-            hasExactlyThreeSlots = threeTileSlotsConfirmed,
-            cryptoHexIdentityConfirmed = cryptoHexIdentityConfirmed
+            hasHexBoard = sameFrameEvidence && boardStructureConfirmed,
+            hasExactlyThreeSlots = sameFrameEvidence && threeTileSlotsConfirmed,
+            cryptoHexIdentityConfirmed = sameFrameEvidence && cryptoHexIdentityConfirmed,
+            frameId = frameId,
+            visualEvidenceFrameId = visualEvidenceFrameId
         )
-        return CryptoHexOcrSnapshot(text.trim(), detection, capturedAtMs)
+        return CryptoHexOcrSnapshot(
+            text = text.trim(),
+            screenDetection = detection,
+            capturedAtMs = capturedAtMs,
+            frameId = frameId,
+            requestId = requestId,
+            status = status,
+            errorMessage = errorMessage
+        )
     }
+
+    fun waitingForCalibration(frameId: Long, capturedAtMs: Long = System.currentTimeMillis()) =
+        parse("", capturedAtMs, frameId = frameId, status = CryptoHexOcrStatus.WAITING_FOR_CALIBRATION)
+
+    fun processing(frameId: Long, requestId: Long, capturedAtMs: Long = System.currentTimeMillis()) =
+        parse("", capturedAtMs, frameId = frameId, requestId = requestId, status = CryptoHexOcrStatus.PROCESSING)
+
+    fun failed(frameId: Long, requestId: Long?, capturedAtMs: Long, error: Throwable) =
+        parse("", capturedAtMs, frameId = frameId, requestId = requestId,
+            status = CryptoHexOcrStatus.ERROR, errorMessage = error.javaClass.simpleName)
 }
