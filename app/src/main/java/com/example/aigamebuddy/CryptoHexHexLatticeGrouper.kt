@@ -75,9 +75,13 @@ object CryptoHexHexLatticeGrouper {
     }
 
     fun group(scan: CryptoHexEdgeScan): CryptoHexLatticeResult {
-        fun unknown(reason: String) = CryptoHexLatticeResult(
+        fun unknown(
+            reason: String,
+            partialBoardBounds: PixelRect? = null,
+            partialBoard: List<CryptoHexEdgeCandidate> = emptyList()
+        ) = CryptoHexLatticeResult(
             CryptoHexLatticeStatus.UNKNOWN, scan.frameId, scan.width, scan.height,
-            null, emptyList(), emptyMap(), reason
+            partialBoardBounds, partialBoard, emptyMap(), reason
         )
         if (scan.frameId <= 0L || scan.width <= 0 || scan.height <= 0) {
             return unknown("Frame identity or dimensions are invalid.")
