@@ -121,6 +121,15 @@ object CryptoHexScreenDetector {
             )
         }
 
+        // Explicit frame disagreement is a hard UNKNOWN, not a menu fallback:
+        // never let evidence from separate frames influence one classification.
+        if (frameId != null && visualEvidenceFrameId != null && frameId != visualEvidenceFrameId) {
+            return CryptoHexScreenDetection(
+                CryptoHexScreenType.UNKNOWN, timerSeconds, score,
+                "Bukti OCR dan visual berasal dari frame berbeda; penggabungan ditolak."
+            )
+        }
+
         if (hasAny(cryptoHexMenuTokens)) {
             return CryptoHexScreenDetection(
                 CryptoHexScreenType.MENU, timerSeconds, score,
