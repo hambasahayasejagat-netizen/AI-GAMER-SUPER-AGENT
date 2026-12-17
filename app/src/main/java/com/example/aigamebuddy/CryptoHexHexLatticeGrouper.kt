@@ -214,7 +214,18 @@ object CryptoHexHexLatticeGrouper {
         val bestRows = plausibleRows.filter { (_, objects) -> objects.size == MIN_TRAY_OBJECTS }
         if (bestRows.size != 1) {
             val counts = plausibleRows.joinToString(",") { it.second.size.toString() }
-            return unknown("Susunan tray ambigu: diperlukan tepat satu baris dengan tiga objek; jumlah klaster kandidat=[$counts].")
+            val detail = plausibleRows.joinToString(" || ") { (row, rowObjects) ->
+                "rowCandidates=${row.size}; objects=" + rowObjects.joinToString(";") { obj ->
+                    "x=${obj.centerX},y=${obj.centerY},n=${obj.candidates.size}," +
+                        "bounds=(${obj.bounds.left},${obj.bounds.top},${obj.bounds.right},${obj.bounds.bottom})"
+                }
+            }
+            return unknown(
+                "Susunan tray ambigu: diperlukan tepat satu baris dengan tiga objek; " +
+                    "jumlah klaster kandidat=[$counts]; frame=${scan.frameId}; " +
+                    "boardCells=${board.size}; boardBounds=(${boardBounds.left},${boardBounds.top},${boardBounds.right},${boardBounds.bottom}); " + detail,
+                boardBounds, board
+            )
         }
         val (chosenRow, objects) = bestRows.single()
         if (objects.size != MIN_TRAY_OBJECTS) return unknown("Jumlah objek tray tidak tepat tiga.")
