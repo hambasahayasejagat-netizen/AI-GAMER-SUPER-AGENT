@@ -1,6 +1,7 @@
 package com.example.aigamebuddy
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,6 +85,29 @@ class CryptoHexScreenClassificationTest {
                 hasValidHud = true, hasHexBoard = true, hasExactlyThreeSlots = true,
                 cryptoHexIdentityConfirmed = true, frameId = 11L, visualEvidenceFrameId = 10L
             ).screenType)
+    }
+
+
+    @Test fun coinclickSessionStatesNeverBecomeCryptoHexGameplay() {
+        val states = listOf(
+            "Coinclick CONTROLS TAP TO COLLECT",
+            "Coinclick Score 0 Timer 00:39",
+            "Coinclick Score 2400 Timer 00:25",
+            "Coinclick YOU WIN! Score 6000 Points CLAIM REWARD",
+            "Coinclick SUBMITTING...",
+            "Power +6000 Gh/s For Next 5d",
+            "Coinclick WAIT... Crypto Hex START"
+        )
+        states.forEach { text ->
+            assertNotEquals("Unexpected Crypto Hex gameplay for: $text",
+                CryptoHexScreenType.GAMEPLAY,
+                detect(text, board = true, slots = true).screenType)
+        }
+    }
+
+    @Test fun initializingTransitionHasResultPriority() {
+        assertEquals(CryptoHexScreenType.RESULT,
+            detect("Crypto Hex INITIALIZING...", board = true, slots = true).screenType)
     }
 
     @Test fun missingSlotEvidenceDoesNotEraseThreeSlotLayoutModel() {
