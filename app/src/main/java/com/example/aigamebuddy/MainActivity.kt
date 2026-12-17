@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
                 var command by remember { mutableStateOf("Amati permainan dan sarankan strategi terbaik.") }
                 var autoPlay by remember { mutableStateOf(false) }
                 var refresh by remember { mutableIntStateOf(0) }
+                var calibrationPanelOpen by remember { mutableStateOf(false) }
 
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -206,7 +207,16 @@ class MainActivity : ComponentActivity() {
 
                         Text("Memori sesi: ${ExperienceMemory.recentSummary()}")
 
-                        CalibrationDraftPanel()
+                        OutlinedButton(
+                            onClick = { calibrationPanelOpen = !calibrationPanelOpen },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (calibrationPanelOpen) "Tutup Panel Kalibrasi" else "Buka Panel Kalibrasi")
+                        }
+
+                        if (calibrationPanelOpen) {
+                            CalibrationDraftPanel()
+                        }
                     }
                 }
             }
