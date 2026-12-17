@@ -131,27 +131,49 @@ object CryptoHexHexEdgeCandidateExtractor {
             rx += radiusStep
         }
 
-        // Greedy non-maximum suppression prevents the same cell being emitted
-        // repeatedly at neighboring centers/scales.
+        // Preserve spatial coverage before applying the global candidate budget.
+        // A global score sort can spend all 512 entries in one visually dense area,
+        // hiding the board edges or the tray lower in the same frame.
+        // Each cell keeps its strongest candidates; round-robin selection then
+        // gives every part of the frame a chance without relaxing edge support.
+        val gridColumns = 8
+        val gridRows = 16
+        val spatialBuckets = Array(gridColumns * gridRows) { mutableListOf<CryptoHexEdgeCandidate>() }
+        raw.forEach { candidate ->
+            val column = (candidate.centerX * gridColumns / width).coerceIn(0, gridColumns - 1)
+            val row = (candidate.centerY * gridRows / height).coerceIn(0, gridRows - 1)
+            spatialBuckets[row * gridColumns + column].add(candidate)
+        }
+        spatialBuckets.forEach { bucket ->
+            bucket.sortByDescending { it.edgeSupport }
+        }
+
+        // Greedy non-maximum suppression is performed over a spatially balanced
+        // stream so dense HUD/board regions cannot monopolize the scan budget.
         val selected = ArrayList<CryptoHexEdgeCandidate>()
         var candidateLimitReached = false
-        for (candidate in raw.sortedByDescending { it.edgeSupport }) {
-            val duplicate = selected.any { kept ->
-                val dx = abs(candidate.centerX - kept.centerX)
-                val dy = abs(candidate.centerY - kept.centerY)
-                dx < min(candidate.radiusX, kept.radiusX) / 2 &&
-                    dy < min(candidate.radiusY, kept.radiusY) / 2
-            }
-            if (!duplicate) selected.add(candidate)
-            if (selected.size >= MAX_CANDIDATES) {
-                candidateLimitReached = true
-                break
+        val maxBucketDepth = spatialBuckets.maxOfOrNull { it.size } ?: 0
+        loop@ for (depth in 0 until maxBucketDepth) {
+            for (bucket in spatialBuckets) {
+                val candidate = bucket.getOrNull(depth) ?: continue
+                val duplicate = selected.any { kept ->
+                    val dx = abs(candidate.centerX - kept.centerX)
+                    val dy = abs(candidate.centerY - kept.centerY)
+                    dx < min(candidate.radiusX, kept.radiusX) / 2 &&
+                        dy < min(candidate.radiusY, kept.radiusY) / 2
+                }
+                if (duplicate) continue
+                if (selected.size >= MAX_CANDIDATES) {
+                    candidateLimitReached = true
+                    break@loop
+                }
+                selected.add(candidate)
             }
         }
         return CryptoHexEdgeScan(
             frameId, width, height, selected,
             if (selected.isEmpty()) "No sufficiently supported hexagonal edge candidate."
-            else "Hexagonal edge candidates extracted; board and slot grouping is not yet validated.",
+            else "Spatially balanced hexagonal edge candidates extracted; board and slot grouping is not yet validated.",
             rawCandidateCount = raw.size,
             candidateLimitReached = candidateLimitReached
         )
