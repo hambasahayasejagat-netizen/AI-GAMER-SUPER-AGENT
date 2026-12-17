@@ -124,9 +124,13 @@ object CryptoHexHexLatticeGrouper {
                     dx in (0.35f * scale)..(1.15f * scale))
         }
 
-        // Do not use a fixed vertical band: the persistent lattice graph,
-        // not screen Y, determines which candidates belong to the board.
-        val boardCandidates = candidates
+        // A pixel-proven board surface is the spatial mask for the persistent
+        // lattice. Without it, retain all candidates and let graph topology decide.
+        val surfaceBounds = scan.boardSurfaceBounds
+        val boardCandidates = if (surfaceBounds != null) candidates.filter {
+            it.centerX in surfaceBounds.left until surfaceBounds.right &&
+                it.centerY in surfaceBounds.top until surfaceBounds.bottom
+        } else candidates
         if (boardCandidates.size < MIN_BOARD_CELLS) {
             return unknown("Tidak cukup kandidat untuk membuktikan kisi papan.")
         }
@@ -174,7 +178,6 @@ object CryptoHexHexLatticeGrouper {
             board.maxOf { it.centerY + it.radiusY + 1 }
         )
         val boardMeanRadius = board.map { it.radiusX }.average().toFloat()
-        val surfaceBounds = scan.boardSurfaceBounds
         val boardBounds = surfaceBounds ?: candidateBoardBounds
 
         if (surfaceBounds != null) {
