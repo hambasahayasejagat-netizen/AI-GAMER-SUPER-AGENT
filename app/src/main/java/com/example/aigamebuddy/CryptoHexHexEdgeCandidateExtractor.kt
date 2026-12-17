@@ -1,6 +1,7 @@
 package com.example.aigamebuddy
 
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -8,10 +9,8 @@ import kotlin.math.sqrt
 /**
  * Bitmap-only hexagonal edge candidate extractor.
  *
- * This is deliberately an intermediate vision stage: it returns scored local
- * hexagon candidates, NOT board/slot coordinates or calibration evidence.
- * A later lattice/temporal stage must group candidates and prove exactly three
- * tray slots before CryptoHexGeometryDetector may accept any geometry.
+ * This is an intermediate vision stage: it returns scored local hexagon
+ * candidates, NOT board/slot coordinates or calibration evidence.
  */
 data class CryptoHexEdgeCandidate(
     val centerX: Int,
@@ -28,21 +27,16 @@ data class CryptoHexEdgeScan(
     val candidates: List<CryptoHexEdgeCandidate>,
     val reason: String,
     val rawCandidateCount: Int = candidates.size,
-    val candidateLimitReached: Boolean = false
+    val candidateLimitReached: Boolean = false,
+    val consolidatedCandidateCount: Int = candidates.size
 )
 
 object CryptoHexHexEdgeCandidateExtractor {
     private const val EDGE_THRESHOLD = 52f
     private const val MIN_EDGE_SUPPORT = 0.58f
-    // Keep a wider spatial sample: real-frame diagnostics found 34,947 raw candidates
-    // but the 160-item cap left only one candidate below the detected board.
-    // This changes only the scan budget; edge-support and fail-closed checks stay intact.
     private const val MAX_CANDIDATES = 512
+    private const val CONSOLIDATION_CELL = 8
 
-    /**
-     * Scans one immutable ARGB frame. The input array must contain width*height
-     * pixels from that exact frame; no coordinates are reused between frames.
-     */
     fun extract(
         frameId: Long,
         width: Int,
@@ -88,8 +82,6 @@ object CryptoHexHexEdgeCandidateExtractor {
             return strongest >= EDGE_THRESHOLD
         }
 
-        // Flat-top hexagon perimeter: six straight sides, sampled in both
-        // directions so partially occluded cell edges can still be candidates.
         fun support(cx: Int, cy: Int, rx: Int, ry: Int): Float {
             val vertices = arrayOf(
                 intArrayOf(cx - rx, cy),
@@ -131,38 +123,60 @@ object CryptoHexHexEdgeCandidateExtractor {
             rx += radiusStep
         }
 
+        // Collapse overlapping scale/center hypotheses before the 512-item
+        // budget. Keep the strongest representative; do not lower edge support.
+        val ordered = raw.sortedByDescending { it.edgeSupport }
+        val consolidated = ArrayList<CryptoHexEdgeCandidate>()
+        val buckets = HashMap<Long, MutableList<Int>>()
+        fun bucketKey(x: Int, y: Int): Long {
+            val bx = floor(x.toDouble() / CONSOLIDATION_CELL).toLong()
+            val by = floor(y.toDouble() / CONSOLIDATION_CELL).toLong()
+            return (bx shl 32) xor (by and 0xffffffffL)
+        }
+        fun isDuplicate(candidate: CryptoHexEdgeCandidate): Boolean {
+            val bx = candidate.centerX / CONSOLIDATION_CELL
+            val by = candidate.centerY / CONSOLIDATION_CELL
+            for (dy in -1..1) for (dx in -1..1) {
+                val key = bucketKey((bx + dx) * CONSOLIDATION_CELL, (by + dy) * CONSOLIDATION_CELL)
+                for (index in buckets[key].orEmpty()) {
+                    val kept = consolidated[index]
+                    val ratio = max(candidate.radiusX, kept.radiusX).toFloat() /
+                        min(candidate.radiusX, kept.radiusX).coerceAtLeast(1)
+                    if (ratio > 1.25f) continue
+                    val deltaX = (candidate.centerX - kept.centerX).toFloat()
+                    val deltaY = (candidate.centerY - kept.centerY).toFloat()
+                    val distance = sqrt(deltaX * deltaX + deltaY * deltaY)
+                    if (distance <= min(candidate.radiusX, kept.radiusX) * 0.65f) return true
+                }
+            }
+            return false
+        }
+        ordered.forEach { candidate ->
+            if (!isDuplicate(candidate)) {
+                val index = consolidated.size
+                consolidated += candidate
+                buckets.getOrPut(bucketKey(candidate.centerX, candidate.centerY)) { mutableListOf() }
+                    .add(index)
+            }
+        }
+
         // Preserve spatial coverage before applying the global candidate budget.
-        // A global score sort can spend all 512 entries in one visually dense area,
-        // hiding the board edges or the tray lower in the same frame.
-        // Each cell keeps its strongest candidates; round-robin selection then
-        // gives every part of the frame a chance without relaxing edge support.
         val gridColumns = 8
         val gridRows = 16
         val spatialBuckets = Array(gridColumns * gridRows) { mutableListOf<CryptoHexEdgeCandidate>() }
-        raw.forEach { candidate ->
+        consolidated.forEach { candidate ->
             val column = (candidate.centerX * gridColumns / width).coerceIn(0, gridColumns - 1)
             val row = (candidate.centerY * gridRows / height).coerceIn(0, gridRows - 1)
             spatialBuckets[row * gridColumns + column].add(candidate)
         }
-        spatialBuckets.forEach { bucket ->
-            bucket.sortByDescending { it.edgeSupport }
-        }
+        spatialBuckets.forEach { it.sortByDescending { candidate -> candidate.edgeSupport } }
 
-        // Greedy non-maximum suppression is performed over a spatially balanced
-        // stream so dense HUD/board regions cannot monopolize the scan budget.
         val selected = ArrayList<CryptoHexEdgeCandidate>()
         var candidateLimitReached = false
         val maxBucketDepth = spatialBuckets.maxOfOrNull { it.size } ?: 0
         loop@ for (depth in 0 until maxBucketDepth) {
             for (bucket in spatialBuckets) {
                 val candidate = bucket.getOrNull(depth) ?: continue
-                val duplicate = selected.any { kept ->
-                    val dx = abs(candidate.centerX - kept.centerX)
-                    val dy = abs(candidate.centerY - kept.centerY)
-                    dx < min(candidate.radiusX, kept.radiusX) / 2 &&
-                        dy < min(candidate.radiusY, kept.radiusY) / 2
-                }
-                if (duplicate) continue
                 if (selected.size >= MAX_CANDIDATES) {
                     candidateLimitReached = true
                     break@loop
@@ -171,11 +185,15 @@ object CryptoHexHexEdgeCandidateExtractor {
             }
         }
         return CryptoHexEdgeScan(
-            frameId, width, height, selected,
-            if (selected.isEmpty()) "No sufficiently supported hexagonal edge candidate."
-            else "Spatially balanced hexagonal edge candidates extracted; board and slot grouping is not yet validated.",
+            frameId = frameId,
+            width = width,
+            height = height,
+            candidates = selected,
+            reason = if (selected.isEmpty()) "No sufficiently supported hexagonal edge candidate."
+                else "Overlapping hypotheses consolidated; spatially balanced candidates await board and tray validation.",
             rawCandidateCount = raw.size,
-            candidateLimitReached = candidateLimitReached
+            candidateLimitReached = candidateLimitReached,
+            consolidatedCandidateCount = consolidated.size
         )
     }
 }
