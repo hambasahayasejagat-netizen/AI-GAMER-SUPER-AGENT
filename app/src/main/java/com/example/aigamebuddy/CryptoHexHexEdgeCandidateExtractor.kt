@@ -34,7 +34,10 @@ data class CryptoHexEdgeScan(
 object CryptoHexHexEdgeCandidateExtractor {
     private const val EDGE_THRESHOLD = 52f
     private const val MIN_EDGE_SUPPORT = 0.58f
-    private const val MAX_CANDIDATES = 160
+    // Keep a wider spatial sample: real-frame diagnostics found 34,947 raw candidates
+    // but the 160-item cap left only one candidate below the detected board.
+    // This changes only the scan budget; edge-support and fail-closed checks stay intact.
+    private const val MAX_CANDIDATES = 512
 
     /**
      * Scans one immutable ARGB frame. The input array must contain width*height
