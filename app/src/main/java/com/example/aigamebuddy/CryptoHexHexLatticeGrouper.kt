@@ -93,7 +93,7 @@ object CryptoHexHexLatticeGrouper {
             candidates = selected,
             reason = "Only temporally persistent candidates from the latest frame."
         )
-        val lattice = if (selected.size >= MIN_BOARD_CELLS) group(filtered, latest.candidates) else
+        val lattice = if (selected.size >= MIN_BOARD_CELLS) group(filtered, latest.candidates, temporal.movingTracks) else
             CryptoHexLatticeResult(
                 CryptoHexLatticeStatus.UNKNOWN, latest.frameId, latest.width, latest.height,
                 null, emptyList(), emptyMap(),
@@ -103,7 +103,7 @@ object CryptoHexHexLatticeGrouper {
     }
 
     fun group(scan: CryptoHexEdgeScan): CryptoHexLatticeResult =
-        group(scan, scan.candidates)
+        group(scan, scan.candidates, emptyList())
 
     /**
      * Board evidence comes from persistent candidates; tray evidence is taken
@@ -111,7 +111,8 @@ object CryptoHexHexLatticeGrouper {
      */
     private fun group(
         scan: CryptoHexEdgeScan,
-        traySourceCandidates: List<CryptoHexEdgeCandidate>
+        traySourceCandidates: List<CryptoHexEdgeCandidate>,
+        movingTracks: List<CryptoHexCandidateTrack>
     ): CryptoHexLatticeResult {
         fun unknown(
             reason: String,
@@ -313,6 +314,26 @@ object CryptoHexHexLatticeGrouper {
             }
 
             val objects = plausibleRows.single().sortedBy { it.centerX }
+            val movingConflict = objects.any { slotCandidate ->
+                movingTracks.any { track ->
+                    val last = track.observations.lastOrNull()
+                    if (last == null || last.first != scan.frameId ||
+                        track.centerDisplacement <= max(4f, boardMeanRadius * 1.20f)
+                    ) {
+                        false
+                    } else {
+                        val dx = (last.second.centerX - slotCandidate.centerX).toFloat()
+                        val dy = (last.second.centerY - slotCandidate.centerY).toFloat()
+                        sqrt(dx * dx + dy * dy) <= mergeDistance
+                    }
+                }
+            }
+            if (movingConflict) {
+                return unknown(
+                    "Kandidat slot beririsan dengan track bergerak pada frame terbaru; bukti tray ambigu.",
+                    surfaceBounds, board
+                )
+            }
             val averageY = objects.map { it.centerY }.average()
             if (objects.any { abs(it.centerY - averageY) > rowTolerance }) {
                 return unknown("Tiga kandidat tray tidak sejajar secara vertikal.", surfaceBounds, board)
