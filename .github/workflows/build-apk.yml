@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ "main", "develop", "setup/**" ]
+    branches: [ "main", "develop", "setup/**", "feature/automatic-calibration-foundation" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
