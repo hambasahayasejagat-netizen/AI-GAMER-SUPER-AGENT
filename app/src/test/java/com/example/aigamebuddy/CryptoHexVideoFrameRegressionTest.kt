@@ -50,6 +50,23 @@ class CryptoHexVideoFrameRegressionTest {
             assertTrue("Expected pixel candidates on real gameplay frame ${it.frameId}", it.candidates.isNotEmpty())
         }
 
+        // Emit independent per-frame geometry evidence before temporal aggregation.
+        // This diagnostic-only pass must not turn UNKNOWN into accepted calibration.
+        val perFrameDiagnostics = frames.map { frame ->
+            val lattice = CryptoHexHexLatticeGrouper.group(frame)
+            val bounds = lattice.boardBounds?.let {
+                "(${it.left},${it.top},${it.right},${it.bottom})"
+            } ?: "null"
+            val slots = lattice.slotBounds.toSortedMap().entries.joinToString(";") { (index, rect) ->
+                "$index=(${rect.left},${rect.top},${rect.right},${rect.bottom})"
+            }
+            "frame=${frame.frameId} status=${lattice.status} candidates=${frame.candidates.size} " +
+                "raw=${frame.rawCandidateCount} limit=${frame.candidateLimitReached} " +
+                "boardCells=${lattice.boardCellCandidates.size} boardBounds=$bounds slots=[$slots] " +
+                "reason=${lattice.reason}"
+        }
+        println("CRYPTOHEX_PER_FRAME_GEOMETRY: " + perFrameDiagnostics.joinToString(" || "))
+
         val temporal = CryptoHexTemporalCandidateTracker.analyze(frames)
         assertEquals(CryptoHexTemporalStatus.VALID, temporal.status)
         assertEquals(listOf(1600L, 2400L, 3200L), temporal.frameIds)
