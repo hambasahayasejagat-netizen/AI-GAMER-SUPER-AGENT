@@ -35,6 +35,24 @@ jobs:
           gradle-version: "8.9"
           cache-read-only: false
 
+      - name: Prepare real Crypto Hex video frame fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          mkdir -p app/src/test/resources/cryptohex-video-fixtures
+          curl --fail --location --silent --show-error \
+            "https://github.com/user-attachments/assets/fbc3751d-96fa-44a2-91a1-f0d790316e9e" \
+            --output "$RUNNER_TEMP/cryptohex-capture.mp4"
+          test -s "$RUNNER_TEMP/cryptohex-capture.mp4"
+          ffmpeg -hide_banner -loglevel error -ss 16 -i "$RUNNER_TEMP/cryptohex-capture.mp4" -frames:v 1 -q:v 3 app/src/test/resources/cryptohex-video-fixtures/gameplay-16.jpg -y
+          ffmpeg -hide_banner -loglevel error -ss 24 -i "$RUNNER_TEMP/cryptohex-capture.mp4" -frames:v 1 -q:v 3 app/src/test/resources/cryptohex-video-fixtures/gameplay-24.jpg -y
+          ffmpeg -hide_banner -loglevel error -ss 32 -i "$RUNNER_TEMP/cryptohex-capture.mp4" -frames:v 1 -q:v 3 app/src/test/resources/cryptohex-video-fixtures/gameplay-32.jpg -y
+          ffmpeg -hide_banner -loglevel error -ss 40 -i "$RUNNER_TEMP/cryptohex-capture.mp4" -frames:v 1 -q:v 3 app/src/test/resources/cryptohex-video-fixtures/result-40.jpg -y
+          ffmpeg -hide_banner -loglevel error -ss 2 -i "$RUNNER_TEMP/cryptohex-capture.mp4" -frames:v 1 -q:v 3 app/src/test/resources/cryptohex-video-fixtures/selection-2.jpg -y
+          identify app/src/test/resources/cryptohex-video-fixtures/*.jpg
+
       - name: Run frame geometry and crop unit tests
         run: gradle --no-daemon --no-parallel :app:testDebugUnitTest
 
