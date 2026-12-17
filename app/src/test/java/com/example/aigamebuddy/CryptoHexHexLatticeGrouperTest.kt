@@ -84,4 +84,22 @@ class CryptoHexHexLatticeGrouperTest {
         assertEquals(CryptoHexLatticeStatus.VALID, result.status)
         assertEquals(9, result.boardCellCandidates.size)
     }
+    @Test fun temporalGroupingExcludesMovingTileAndPreservesLatestFrameId() {
+        val scans = listOf(
+            sampleScan().copy(frameId = 51L, candidates = sampleScan().candidates +
+                CryptoHexEdgeCandidate(30, 210, 10, 8, 0.95f)),
+            sampleScan().copy(frameId = 52L, candidates = sampleScan().candidates +
+                CryptoHexEdgeCandidate(70, 210, 10, 8, 0.95f)),
+            sampleScan().copy(frameId = 53L, candidates = sampleScan().candidates +
+                CryptoHexEdgeCandidate(110, 210, 10, 8, 0.95f))
+        )
+        val result = CryptoHexHexLatticeGrouper.groupAcrossFrames(scans)
+        assertEquals(CryptoHexTemporalStatus.VALID, result.temporal.status)
+        assertEquals(1, result.temporal.movingTracks.size)
+        assertEquals(CryptoHexLatticeStatus.VALID, result.lattice.status)
+        assertEquals(53L, result.lattice.frameId)
+        assertEquals(9, result.lattice.boardCellCandidates.size)
+        assertEquals(setOf(0, 1, 2), result.lattice.slotBounds.keys)
+    }
+
 }
