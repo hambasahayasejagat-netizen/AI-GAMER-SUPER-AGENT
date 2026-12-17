@@ -180,8 +180,9 @@ class ScreenCaptureService : Service() {
                 }
                 val recognizer = textRecognizer
                 val regions = frameRegions.get()
+                val regionsValid = regions?.isValidFor(cropped.width, cropped.height) == true
                 if (recognizer != null && regions != null &&
-                    regions.isValidFor(cropped.width, cropped.height) &&
+                    regionsValid &&
                     now - lastOcrAtMs >= OCR_INTERVAL_MS &&
                     ocrInFlight.compareAndSet(false, true)
                 ) {
@@ -248,7 +249,7 @@ class ScreenCaptureService : Service() {
                 } else {
                     // Without an explicit device calibration, never OCR the full screen.
                     cropped.recycle()
-                    if (regions == null || !regions.isValidFor(cropped.width, cropped.height)) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
+                    if (!regionsValid) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
                 }
             } catch (_: Exception) {
                 // Lewati frame yang gagal diproses.
