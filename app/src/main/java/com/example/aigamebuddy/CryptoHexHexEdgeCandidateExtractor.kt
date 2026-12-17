@@ -26,7 +26,9 @@ data class CryptoHexEdgeScan(
     val width: Int,
     val height: Int,
     val candidates: List<CryptoHexEdgeCandidate>,
-    val reason: String
+    val reason: String,
+    val rawCandidateCount: Int = candidates.size,
+    val candidateLimitReached: Boolean = false
 )
 
 object CryptoHexHexEdgeCandidateExtractor {
@@ -129,6 +131,7 @@ object CryptoHexHexEdgeCandidateExtractor {
         // Greedy non-maximum suppression prevents the same cell being emitted
         // repeatedly at neighboring centers/scales.
         val selected = ArrayList<CryptoHexEdgeCandidate>()
+        var candidateLimitReached = false
         for (candidate in raw.sortedByDescending { it.edgeSupport }) {
             val duplicate = selected.any { kept ->
                 val dx = abs(candidate.centerX - kept.centerX)
@@ -137,12 +140,17 @@ object CryptoHexHexEdgeCandidateExtractor {
                     dy < min(candidate.radiusY, kept.radiusY) / 2
             }
             if (!duplicate) selected.add(candidate)
-            if (selected.size >= MAX_CANDIDATES) break
+            if (selected.size >= MAX_CANDIDATES) {
+                candidateLimitReached = true
+                break
+            }
         }
         return CryptoHexEdgeScan(
             frameId, width, height, selected,
             if (selected.isEmpty()) "No sufficiently supported hexagonal edge candidate."
-            else "Hexagonal edge candidates extracted; board and slot grouping is not yet validated."
+            else "Hexagonal edge candidates extracted; board and slot grouping is not yet validated.",
+            rawCandidateCount = raw.size,
+            candidateLimitReached = candidateLimitReached
         )
     }
 }
