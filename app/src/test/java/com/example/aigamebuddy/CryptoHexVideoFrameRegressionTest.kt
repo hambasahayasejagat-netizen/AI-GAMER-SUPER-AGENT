@@ -125,6 +125,18 @@ class CryptoHexVideoFrameRegressionTest {
         assertTrue("Selection frame must not contain a Crypto Hex board surface",
             selectionFrame.boardSurfaceBounds == null)
 
+        // Negative frames must also fail the pixel-geometry gate, not only OCR
+        // screen classification. A non-gameplay screen must never emit tray slots.
+        listOf(resultFrame, selectionFrame).forEach { frame ->
+            val geometry = CryptoHexHexLatticeGrouper.group(frame)
+            assertEquals("Non-gameplay frame must remain UNKNOWN in geometry grouping",
+                CryptoHexLatticeStatus.UNKNOWN, geometry.status)
+            assertTrue("Non-gameplay frame must not emit tray slot coordinates",
+                geometry.slotBounds.isEmpty())
+            assertTrue("Extractor must respect its hard candidate budget",
+                frame.candidates.size <= 2048 && !frame.candidateLimitReached)
+        }
+
         val resultOcr = readOcr("result-40.txt")
         val selectionOcr = readOcr("selection-2.txt")
         val result = CryptoHexScreenDetector.detectScreen(resultOcr, frameId = 4000L, visualEvidenceFrameId = 4000L)
