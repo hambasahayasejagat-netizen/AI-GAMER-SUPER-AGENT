@@ -135,6 +135,17 @@ class CryptoHexScreenClassificationTest {
         assertEquals(CryptoHexScreenType.UNKNOWN, mismatched.screenDetection.screenType)
         assertEquals(12L, mismatched.frameId)
         assertEquals(4L, mismatched.requestId)
+
+        val matched = CryptoHexOcrParser.parse(
+            "Score 0 Timer 00:37",
+            gameHudValidated = true,
+            cryptoHexIdentityConfirmed = true,
+            boardStructureConfirmed = true,
+            threeTileSlotsConfirmed = true,
+            frameId = 13L,
+            visualEvidenceFrameId = 13L
+        )
+        assertEquals(CryptoHexScreenType.GAMEPLAY, matched.screenDetection.screenType)
     }
 
     @Test fun emptyAndErrorOcrRemainUnknown() {
