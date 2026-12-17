@@ -214,7 +214,7 @@ class ScreenCaptureService : Service() {
                                                 latestOcr.set(
                                                     CryptoHexOcrParser.parse(
                                                         hudText,
-                                                        capturedAtMs = now,
+                                                        updatedAtElapsedRealtimeMs = now,
                                                         gameHudValidated = true,
                                                         frameId = frameId,
                                                         requestId = request.requestId,
