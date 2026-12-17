@@ -46,21 +46,40 @@ object CalibrationDraftValidator {
         activeFrameWidth: Int?,
         activeFrameHeight: Int?
     ): CalibrationValidationResult {
-        fun unconfigured() = CalibrationValidationResult(CalibrationUiStatus.UNCONFIGURED)
+        fun unconfigured(reason: String) =
+            CalibrationValidationResult(CalibrationUiStatus.UNCONFIGURED, reason)
         fun rejected(reason: String) =
             CalibrationValidationResult(CalibrationUiStatus.REJECTED, reason)
 
-        if (draft.frameWidth <= 0 || draft.frameHeight <= 0 ||
-            draft.gameViewportNorm == null || draft.scoreHudNorm == null ||
-            draft.timerHudNorm == null || draft.boardNorm == null ||
-            draft.aggregateSlotsNorm == null ||
-            draft.slots.size != 3 || draft.slots.any { it.boundsNorm == null } ||
-            CalibrationForbiddenZone.values().any { draft.forbiddenZones[it] == null }
-        ) return unconfigured()
+        val missing = mutableListOf<String>()
+        if (draft.frameWidth <= 0 || draft.frameHeight <= 0) missing += "dimensi frame draf"
+        if (draft.gameViewportNorm == null) missing += "Viewport permainan"
+        if (draft.scoreHudNorm == null) missing += "Area skor"
+        if (draft.timerHudNorm == null) missing += "Area timer"
+        if (draft.boardNorm == null) missing += "Area pencarian papan"
+        if (draft.aggregateSlotsNorm == null) missing += "Area gabungan tiga slot"
+        if (draft.slots.size != 3) missing += "tepat tiga definisi slot"
+        else {
+            if (draft.slots.any { it.boundsNorm == null }) missing += "batas satu atau lebih slot"
+            if (draft.slots.map { it.slotIndex }.sorted() != listOf(0, 1, 2)) {
+                missing += "indeks slot 0, 1, dan 2"
+            }
+        }
+        val zoneLabels = mapOf(
+            CalibrationForbiddenZone.ANDROID_STATUS_BAR to "Status bar Android",
+            CalibrationForbiddenZone.CHROME_ADDRESS_BAR to "Chrome / address bar",
+            CalibrationForbiddenZone.AI_GAMER_INTERFACE to "Antarmuka AI Gamer",
+            CalibrationForbiddenZone.FLOATING_OVERLAY to "Floating overlay",
+            CalibrationForbiddenZone.AD_BANNER to "Banner iklan",
+            CalibrationForbiddenZone.ANDROID_BOTTOM_NAVIGATION to "Navigasi bawah Android"
+        )
+        CalibrationForbiddenZone.values().filter { draft.forbiddenZones[it] == null }
+            .forEach { missing += zoneLabels[it] ?: it.name }
+        if (missing.isNotEmpty()) return unconfigured("Belum diisi: " + missing.joinToString(", "))
 
         if (activeFrameWidth == null || activeFrameHeight == null ||
             activeFrameWidth <= 0 || activeFrameHeight <= 0
-        ) return unconfigured()
+        ) return unconfigured("Menunggu dimensi frame tangkapan aktual.")
         if (draft.frameWidth != activeFrameWidth || draft.frameHeight != activeFrameHeight) {
             return rejected("Dimensi frame draf tidak cocok dengan frame aktual.")
         }
@@ -104,5 +123,21 @@ object CalibrationDraftValidator {
             return rejected("Salah satu region operasional beririsan dengan zona terlarang.")
         }
         return CalibrationValidationResult(CalibrationUiStatus.VALID)
+    }
+}
+
+
+/** In-memory diagnostic trace for the temporary calibration draft -> capture-service handoff. */
+data class CalibrationRuntimeDiagnostic(
+    val draftStatus: String = "PANEL_BELUM_DIBUKA",
+    val reason: String = "Belum ada pemeriksaan draft.",
+    val serviceApplied: Boolean = false
+)
+
+object CalibrationRuntimeDiagnostics {
+    private val current = java.util.concurrent.atomic.AtomicReference(CalibrationRuntimeDiagnostic())
+    fun snapshot(): CalibrationRuntimeDiagnostic = current.get()
+    fun update(draftStatus: String, reason: String, serviceApplied: Boolean) {
+        current.set(CalibrationRuntimeDiagnostic(draftStatus, reason, serviceApplied))
     }
 }
