@@ -86,17 +86,57 @@ object CryptoHexTemporalCandidateTracker {
 
         val requiredFrames = ceil(ordered.size * 0.67).toInt().coerceAtLeast(2)
         val persistentClusters = clusters.filter { it.observations.map { obs -> obs.first }.distinct().size >= requiredFrames }
-        val movingClusters = clusters.filter { cluster ->
-            val observations = cluster.observations
-            if (observations.size < 2 || observations.size >= requiredFrames) return@filter false
-            val xs = observations.map { it.second.centerX }
-            val ys = observations.map { it.second.centerY }
-            val displacement = sqrt(
-                (xs.max() - xs.min()).toFloat().let { it * it } +
-                    (ys.max() - ys.min()).toFloat().let { it * it }
-            )
-            displacement > max(3f, observations.map { it.second.radiusX }.average().toFloat() * 0.45f)
+        // Remove candidates explained by persistent geometry, then associate
+        // residual same-sized shapes across adjacent frames even when their
+        // centers move. This is how moving tile edges are separated from the
+        // fixed board lattice; spatially stationary leftovers are not called moving.
+        val residualByFrame = ordered.map { scan ->
+            scan.frameId to scan.candidates.filter { candidate ->
+                persistentClusters.none { stable ->
+                    val reference = stable.observations.map { it.second }
+                    val cx = reference.map { it.centerX }.sorted()[reference.size / 2]
+                    val cy = reference.map { it.centerY }.sorted()[reference.size / 2]
+                    val radius = reference.map { it.radiusX }.sorted()[reference.size / 2]
+                    val tolerance = max(3f, radius * 0.45f)
+                    val dx = (candidate.centerX - cx).toFloat()
+                    val dy = (candidate.centerY - cy).toFloat()
+                    val ratio = max(radius, candidate.radiusX).toFloat() /
+                        min(radius, candidate.radiusX).coerceAtLeast(1)
+                    ratio <= 1.4f && sqrt(dx * dx + dy * dy) <= tolerance
+                }
+            }
         }
+        val movingClusters = mutableListOf<Cluster>()
+        residualByFrame.forEach { (frameId, residuals) ->
+            val used = mutableSetOf<Int>()
+            residuals.forEach { candidate ->
+                val match = movingClusters.indices
+                    .filter { index ->
+                        index !in used && movingClusters[index].observations.last().first < frameId &&
+                            movingClusters[index].observations.none { it.first == frameId }
+                    }
+                    .mapNotNull { index ->
+                        val previous = movingClusters[index].observations.last().second
+                        val ratio = max(previous.radiusX, candidate.radiusX).toFloat() /
+                            min(previous.radiusX, candidate.radiusX).coerceAtLeast(1)
+                        val dx = (previous.centerX - candidate.centerX).toFloat()
+                        val dy = (previous.centerY - candidate.centerY).toFloat()
+                        val distance = sqrt(dx * dx + dy * dy)
+                        if (ratio <= 1.4f && distance > max(3f, previous.radiusX * 0.45f) &&
+                            distance <= min(width, height) * 0.35f
+                        ) index to distance else null
+                    }
+                    .minByOrNull { it.second }?.first
+                if (match == null) {
+                    movingClusters += Cluster(mutableListOf(frameId to candidate))
+                    used += movingClusters.lastIndex
+                } else {
+                    movingClusters[match].observations += frameId to candidate
+                    used += match
+                }
+            }
+        }
+        val confirmedMovingClusters = movingClusters.filter { it.observations.size >= 2 }
 
         val persistent = persistentClusters.map { cluster ->
             val observations = cluster.observations.map { it.second }
@@ -108,7 +148,7 @@ object CryptoHexTemporalCandidateTracker {
                 edgeSupport = observations.map { it.edgeSupport }.average().toFloat()
             )
         }
-        val moving = movingClusters.map { cluster ->
+        val moving = confirmedMovingClusters.map { cluster ->
             val observations = cluster.observations
             val xs = observations.map { it.second.centerX }
             val ys = observations.map { it.second.centerY }
@@ -119,7 +159,7 @@ object CryptoHexTemporalCandidateTracker {
             CryptoHexCandidateTrack(observations.toList(), displacement)
         }
         val trackedCount = persistentClusters.sumOf { it.observations.size } +
-            movingClusters.sumOf { it.observations.size }
+            confirmedMovingClusters.sumOf { it.observations.size }
         val candidateCount = ordered.sumOf { it.candidates.size }
         if (persistent.isEmpty()) return unknown("Tidak ada kandidat geometri yang terbukti menetap lintas-frame.")
         return CryptoHexTemporalResult(
