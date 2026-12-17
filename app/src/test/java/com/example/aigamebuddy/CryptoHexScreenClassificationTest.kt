@@ -24,7 +24,9 @@ class CryptoHexScreenClassificationTest {
         hasValidHud = hud,
         hasHexBoard = board,
         hasExactlyThreeSlots = slots,
-        cryptoHexIdentityConfirmed = identity
+        cryptoHexIdentityConfirmed = identity,
+        frameId = 1L,
+        visualEvidenceFrameId = 1L
     )
 
     @Test fun coinclickHudIsOtherGameNotGameplay() {
@@ -76,6 +78,12 @@ class CryptoHexScreenClassificationTest {
             detect("unknown", hud = false, board = true, slots = true).screenType)
         assertEquals(CryptoHexScreenType.UNKNOWN,
             detect("unknown", board = true, slots = true, timer = null).screenType)
+        assertEquals(CryptoHexScreenType.UNKNOWN,
+            CryptoHexScreenDetector.detectScreen(
+                ocrText = "Crypto Hex", timerSeconds = 37, score = 0,
+                hasValidHud = true, hasHexBoard = true, hasExactlyThreeSlots = true,
+                cryptoHexIdentityConfirmed = true, frameId = 11L, visualEvidenceFrameId = 10L
+            ).screenType)
     }
 
     @Test fun missingSlotEvidenceDoesNotEraseThreeSlotLayoutModel() {
@@ -106,6 +114,51 @@ class CryptoHexScreenClassificationTest {
             threeTileSlotsConfirmed = false
         )
         assertEquals(CryptoHexScreenType.UNKNOWN, parsed.screenDetection.screenType)
+    }
+
+    @Test fun parserKeepsCalibrationGateAndFrameIdentity() {
+        val waiting = CryptoHexOcrParser.waitingForCalibration(frameId = 8L)
+        assertEquals(CryptoHexOcrStatus.WAITING_FOR_CALIBRATION, waiting.status)
+        assertEquals(8L, waiting.frameId)
+        assertEquals(CryptoHexScreenType.UNKNOWN, waiting.screenDetection.screenType)
+
+        val mismatched = CryptoHexOcrParser.parse(
+            "Score 0 Timer 00:37",
+            gameHudValidated = true,
+            cryptoHexIdentityConfirmed = true,
+            boardStructureConfirmed = true,
+            threeTileSlotsConfirmed = true,
+            frameId = 12L,
+            requestId = 4L,
+            visualEvidenceFrameId = 11L
+        )
+        assertEquals(CryptoHexScreenType.UNKNOWN, mismatched.screenDetection.screenType)
+        assertEquals(12L, mismatched.frameId)
+        assertEquals(4L, mismatched.requestId)
+    }
+
+    @Test fun emptyAndErrorOcrRemainUnknown() {
+        val empty = CryptoHexOcrParser.parse("", frameId = 20L)
+        assertEquals(CryptoHexOcrStatus.EMPTY, empty.status)
+        assertEquals(CryptoHexScreenType.UNKNOWN, empty.screenDetection.screenType)
+
+        val failed = CryptoHexOcrParser.failed(21L, 7L, 100L, IllegalStateException("test"))
+        assertEquals(CryptoHexOcrStatus.ERROR, failed.status)
+        assertEquals(CryptoHexScreenType.UNKNOWN, failed.screenDetection.screenType)
+    }
+
+    @Test fun staleOcrCycleIsRejectedButNewCameraFrameDoesNotInvalidateActiveRequest() {
+        val guard = CryptoHexOcrCycleGuard()
+        val first = guard.begin(frameId = 30L)
+        assertTrue(guard.isCurrent(first))
+        // Capturing a later frame does not itself replace the OCR request.
+        assertTrue(guard.isCurrent(first))
+        val replacement = guard.begin(frameId = 31L)
+        assertTrue(!guard.isCurrent(first))
+        assertTrue(guard.isCurrent(replacement))
+        guard.cancelCycle()
+        assertTrue(!guard.isCurrent(replacement))
+        assertTrue(!guard.finish(replacement))
     }
 
     @Test fun analyzerWaitsOnOtherGame() {
