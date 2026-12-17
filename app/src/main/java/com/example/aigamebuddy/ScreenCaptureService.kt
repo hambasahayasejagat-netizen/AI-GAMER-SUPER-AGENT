@@ -62,7 +62,13 @@ class ScreenCaptureService : Service() {
             }
         }
         fun getLatestOcrSnapshot(): CryptoHexOcrSnapshot? = latestOcr.get()
-        fun setCryptoHexFrameRegions(regions: CryptoHexFrameRegions?) { frameRegions.set(regions) }
+        fun getLatestFrameId(): Long = latestFrameId.get()
+        fun hasCryptoHexFrameRegions(): Boolean = frameRegions.get() != null
+        fun setCryptoHexFrameRegions(regions: CryptoHexFrameRegions?) {
+            // Keep the same object while values are unchanged so an in-flight OCR
+            // callback is not rejected merely because the UI refreshes its draft.
+            frameRegions.updateAndGet { current -> if (current == regions) current else regions }
+        }
         fun isRunning(): Boolean = running.get()
     }
 
@@ -295,6 +301,7 @@ class ScreenCaptureService : Service() {
         running.set(false)
         latestFrame.set(null)
         latestOcr.set(null)
+        frameRegions.set(null)
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.setOnImageAvailableListener(null, null)
