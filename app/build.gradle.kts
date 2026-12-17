@@ -7,15 +7,32 @@ plugins {
 val robolectricSdk by configurations.creating
 
 val robolectricSdkDirectory = layout.buildDirectory.dir("robolectric-sdk")
+val robolectricSdkJarName = "android-all-instrumented-9-robolectric-4913185-2-i7.jar"
 
 val prepareRobolectricSdk by tasks.registering(Sync::class) {
-    from(robolectricSdk)
+    from(robolectricSdk) {
+        // Make the exact Maven-style filename Robolectric's LocalDependencyResolver requests.
+        rename { robolectricSdkJarName }
+    }
     into(robolectricSdkDirectory)
+
+    doLast {
+        val sdkJar = robolectricSdkDirectory.get().file(robolectricSdkJarName).asFile
+        if (!sdkJar.isFile || sdkJar.length() == 0L) {
+            val contents = robolectricSdkDirectory.get().asFile.listFiles()
+                ?.joinToString { it.name } ?: "<directory missing>"
+            throw GradleException(
+                "Robolectric SDK jar missing or empty: ${sdkJar.absolutePath}; directory contents: ${contents}"
+            )
+        }
+        logger.lifecycle("Prepared Robolectric SDK: ${sdkJar.name} (${sdkJar.length()} bytes)")
+    }
 }
 
 tasks.withType<Test>().configureEach {
     dependsOn(prepareRobolectricSdk)
     systemProperty("robolectric.dependency.dir", robolectricSdkDirectory.get().asFile.absolutePath)
+    systemProperty("robolectric.offline", "true")
 }
 
 android {
