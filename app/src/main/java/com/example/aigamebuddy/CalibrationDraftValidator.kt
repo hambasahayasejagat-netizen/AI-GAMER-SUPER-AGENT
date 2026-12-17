@@ -61,9 +61,7 @@ object CalibrationDraftValidator {
         if (draft.slots.size != 3) missing += "tepat tiga definisi slot"
         else {
             if (draft.slots.any { it.boundsNorm == null }) missing += "batas satu atau lebih slot"
-            if (draft.slots.map { it.slotIndex }.sorted() != listOf(0, 1, 2)) {
-                missing += "indeks slot 0, 1, dan 2"
-            }
+
         }
         val zoneLabels = mapOf(
             CalibrationForbiddenZone.ANDROID_STATUS_BAR to "Status bar Android",
@@ -76,6 +74,9 @@ object CalibrationDraftValidator {
         CalibrationForbiddenZone.values().filter { draft.forbiddenZones[it] == null }
             .forEach { missing += zoneLabels[it] ?: it.name }
         if (missing.isNotEmpty()) return unconfigured("Belum diisi: " + missing.joinToString(", "))
+        if (draft.slots.size == 3 && draft.slots.map { it.slotIndex }.sorted() != listOf(0, 1, 2)) {
+            return rejected("Indeks slot harus tepat 0, 1, dan 2.")
+        }
 
         if (activeFrameWidth == null || activeFrameHeight == null ||
             activeFrameWidth <= 0 || activeFrameHeight <= 0
