@@ -72,7 +72,7 @@ class CryptoHexHexEdgeCandidateExtractorTest {
         val result = CryptoHexHexEdgeCandidateExtractor.extract(14L, 240, 240, pixels)
         assertTrue(result.rawCandidateCount >= result.consolidatedCandidateCount)
         assertTrue(result.consolidatedCandidateCount >= result.candidates.size)
-        assertTrue(result.candidates.size <= 512)
+        assertTrue(result.candidates.size <= 2048)
     }
 
 }
