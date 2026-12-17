@@ -126,4 +126,84 @@ class CryptoHexHexLatticeGrouperTest {
         assertTrue(result.slotBounds.isEmpty())
     }
 
+    private fun surfaceScan(
+        frameId: Long,
+        candidates: List<CryptoHexEdgeCandidate>
+    ): CryptoHexEdgeScan = CryptoHexEdgeScan(
+        frameId = frameId,
+        width = 240,
+        height = 260,
+        candidates = candidates,
+        reason = "surface-aware regression fixture",
+        boardSurfaceBounds = PixelRect(20, 40, 220, 145)
+    )
+
+    private fun surfaceBoardCandidates(): List<CryptoHexEdgeCandidate> =
+        sampleScan(includeThreeSlots = false).candidates
+
+    private fun trayCandidates(count: Int = 3): List<CryptoHexEdgeCandidate> =
+        (0 until count).map { index ->
+            CryptoHexEdgeCandidate(65 + index * 55, 185, 16, 12, 0.95f)
+        }
+
+    @Test fun latestFrameTrayCandidatesDoNotNeedToPersistAcrossAllFrames() {
+        val board = surfaceBoardCandidates()
+        val frames = listOf(
+            surfaceScan(71L, board),
+            surfaceScan(72L, board),
+            surfaceScan(73L, board + trayCandidates())
+        )
+
+        val result = CryptoHexHexLatticeGrouper.groupAcrossFrames(frames)
+
+        assertEquals(CryptoHexTemporalStatus.VALID, result.temporal.status)
+        assertEquals(CryptoHexLatticeStatus.VALID, result.lattice.status)
+        assertEquals(73L, result.lattice.frameId)
+        assertEquals(setOf(0, 1, 2), result.lattice.slotBounds.keys)
+    }
+
+    @Test fun previousFrameTrayTracksCannotInventMissingLatestSlot() {
+        val board = surfaceBoardCandidates()
+        val frames = listOf(
+            surfaceScan(81L, board + trayCandidates()),
+            surfaceScan(82L, board + trayCandidates()),
+            surfaceScan(83L, board + trayCandidates().take(2))
+        )
+
+        val result = CryptoHexHexLatticeGrouper.groupAcrossFrames(frames)
+
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.lattice.status)
+        assertTrue(result.lattice.slotBounds.isEmpty())
+    }
+
+    @Test fun candidateCrossingBoardSurfaceBoundaryRemainsUnknown() {
+        val board = surfaceBoardCandidates()
+        val boundaryCandidate = CryptoHexEdgeCandidate(120, 150, 16, 12, 0.96f)
+        val frames = listOf(
+            surfaceScan(91L, board + trayCandidates()),
+            surfaceScan(92L, board + trayCandidates()),
+            surfaceScan(93L, board + trayCandidates() + boundaryCandidate)
+        )
+
+        val result = CryptoHexHexLatticeGrouper.groupAcrossFrames(frames)
+
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.lattice.status)
+        assertTrue(result.lattice.slotBounds.isEmpty())
+        assertTrue(result.lattice.reason.contains("batas papan/tray"))
+    }
+
+    @Test fun fourLatestTrayObjectsRemainAmbiguous() {
+        val board = surfaceBoardCandidates()
+        val frames = listOf(
+            surfaceScan(101L, board),
+            surfaceScan(102L, board),
+            surfaceScan(103L, board + trayCandidates(4))
+        )
+
+        val result = CryptoHexHexLatticeGrouper.groupAcrossFrames(frames)
+
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.lattice.status)
+        assertTrue(result.lattice.slotBounds.isEmpty())
+    }
+
 }
