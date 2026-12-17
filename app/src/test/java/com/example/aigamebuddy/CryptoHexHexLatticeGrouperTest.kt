@@ -102,4 +102,28 @@ class CryptoHexHexLatticeGrouperTest {
         assertEquals(setOf(0, 1, 2), result.lattice.slotBounds.keys)
     }
 
+
+    @Test fun duplicateTrayHypothesesCollapseIntoThreeSpatialObjects() {
+        val base = sampleScan()
+        val scan = base.copy(candidates = base.candidates + listOf(
+            CryptoHexEdgeCandidate(67, 181, 10, 8, 0.92f),
+            CryptoHexEdgeCandidate(108, 179, 10, 8, 0.93f),
+            CryptoHexEdgeCandidate(157, 181, 10, 8, 0.94f)
+        ))
+        val result = CryptoHexHexLatticeGrouper.group(scan)
+        assertEquals(CryptoHexLatticeStatus.VALID, result.status)
+        assertEquals(setOf(0, 1, 2), result.slotBounds.keys)
+        assertTrue(result.slotBounds[0]!!.right < result.slotBounds[1]!!.left)
+        assertTrue(result.slotBounds[1]!!.right < result.slotBounds[2]!!.left)
+    }
+
+    @Test fun fourTrayObjectsAreAmbiguousAndRemainUnknown() {
+        val base = sampleScan()
+        val scan = base.copy(candidates = base.candidates +
+            CryptoHexEdgeCandidate(200, 180, 10, 8, 0.95f))
+        val result = CryptoHexHexLatticeGrouper.group(scan)
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.status)
+        assertTrue(result.slotBounds.isEmpty())
+    }
+
 }
