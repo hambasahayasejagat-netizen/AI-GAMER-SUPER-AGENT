@@ -4,9 +4,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import android.graphics.BitmapFactory
 import java.io.File
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
 class CryptoHexVideoFrameRegressionTest {
     private val fixtureDirectory = File("src/test/resources/cryptohex-video-fixtures")
 
