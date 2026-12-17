@@ -4,9 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import java.awt.image.BufferedImage
+import android.graphics.BitmapFactory
 import java.io.File
-import javax.imageio.ImageIO
 
 class CryptoHexVideoFrameRegressionTest {
     private val fixtureDirectory = File("src/test/resources/cryptohex-video-fixtures")
@@ -14,9 +13,15 @@ class CryptoHexVideoFrameRegressionTest {
     private fun readFrame(name: String, frameId: Long): CryptoHexEdgeScan {
         val file = File(fixtureDirectory, name)
         assumeTrue("Video fixture missing: $name", file.isFile)
-        val image: BufferedImage = ImageIO.read(file)
-        val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
-        return CryptoHexHexEdgeCandidateExtractor.extract(frameId, image.width, image.height, pixels)
+        val image = BitmapFactory.decodeFile(file.absolutePath)
+            ?: throw AssertionError("Unable to decode video fixture: $name")
+        val pixels = IntArray(image.width * image.height)
+        image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+        return try {
+            CryptoHexHexEdgeCandidateExtractor.extract(frameId, image.width, image.height, pixels)
+        } finally {
+            image.recycle()
+        }
     }
 
     @Test fun realGameplayFramesProduceCandidatesAndTemporalEvidence() {
