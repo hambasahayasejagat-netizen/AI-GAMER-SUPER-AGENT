@@ -62,7 +62,7 @@ object CryptoHexOcrParser {
         return CryptoHexOcrSnapshot(
             text = text.trim(),
             screenDetection = detection,
-            capturedAtMs = capturedAtMs,
+            updatedAtElapsedRealtimeMs = capturedAtMs,
             frameId = frameId,
             requestId = requestId,
             status = status,
