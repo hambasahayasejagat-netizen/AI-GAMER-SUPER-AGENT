@@ -18,25 +18,24 @@ data class CryptoHexLatticeResult(
     val reason: String
 )
 
-/**
- * Groups local edge candidates into a stable board lattice and a separate
- * three-slot tray. This is intentionally conservative and emits UNKNOWN
- * unless a connected board lattice and exactly three aligned tray candidates
- * can be established from the same frame.
- *
- * It does not create CryptoHexGeometryEvidence: HUD, viewport and exclusion
- * scans still have to be supplied and validated independently.
- */
 object CryptoHexHexLatticeGrouper {
     private const val MIN_BOARD_CELLS = 7
     private const val MIN_BOARD_NEIGHBORS = 2
+    private const val MIN_TRAY_OBJECTS = 3
 
-    /**
-     * Temporal entry point: only candidates persistent across the supplied
-     * frames are considered for the latest-frame lattice. Candidate bounds
-     * are taken from the latest bitmap itself so downstream frame identity
-     * remains exact; moving residuals are never passed to the lattice grouper.
-     */
+    private data class TrayObject(val candidates: List<CryptoHexEdgeCandidate>) {
+        val centerX: Int get() = candidates.map { it.centerX }.sorted()[candidates.size / 2]
+        val centerY: Int get() = candidates.map { it.centerY }.sorted()[candidates.size / 2]
+        val radiusX: Int get() = candidates.map { it.radiusX }.sorted()[candidates.size / 2]
+        val radiusY: Int get() = candidates.map { it.radiusY }.sorted()[candidates.size / 2]
+        val bounds: PixelRect get() = PixelRect(
+            candidates.minOf { it.centerX - it.radiusX },
+            candidates.minOf { it.centerY - it.radiusY },
+            candidates.maxOf { it.centerX + it.radiusX + 1 },
+            candidates.maxOf { it.centerY + it.radiusY + 1 }
+        )
+    }
+
     fun groupAcrossFrames(scans: List<CryptoHexEdgeScan>): CryptoHexTemporalLatticeResult {
         val temporal = CryptoHexTemporalCandidateTracker.analyze(scans)
         val latest = scans.maxByOrNull { it.frameId }
@@ -55,8 +54,8 @@ object CryptoHexHexLatticeGrouper {
                 .mapNotNull { candidate ->
                     val dx = (candidate.centerX - stable.centerX).toFloat()
                     val dy = (candidate.centerY - stable.centerY).toFloat()
-                    val distance = kotlin.math.sqrt(dx * dx + dy * dy)
-                    val tolerance = max(3f, min(candidate.radiusX, stable.radiusX) * 0.45f)
+                    val distance = sqrt(dx * dx + dy * dy)
+                    val tolerance = max(3f, min(candidate.radiusX, stable.radiusX) * 0.65f)
                     if (distance <= tolerance) candidate to distance else null
                 }
                 .minByOrNull { it.second }?.first
@@ -70,7 +69,7 @@ object CryptoHexHexLatticeGrouper {
             CryptoHexLatticeResult(
                 CryptoHexLatticeStatus.UNKNOWN, latest.frameId, latest.width, latest.height,
                 null, emptyList(), emptyMap(),
-                "Kandidat persisten pada frame terbaru belum cukup untuk papan dan tiga slot."
+                "Kandidat persisten pada frame terbaru belum cukup untuk papan dan tiga objek tray."
             )
         return CryptoHexTemporalLatticeResult(temporal, lattice)
     }
@@ -90,8 +89,8 @@ object CryptoHexHexLatticeGrouper {
                 it.centerY - it.radiusY >= 0 && it.centerY + it.radiusY < scan.height &&
                 it.edgeSupport.isFinite() && it.edgeSupport >= 0.58f
         }.distinctBy { listOf(it.centerX, it.centerY, it.radiusX, it.radiusY) }
-        if (candidates.size < MIN_BOARD_CELLS + 3) {
-            return unknown("Kandidat tidak cukup untuk membuktikan papan dan tiga slot.")
+        if (candidates.size < MIN_BOARD_CELLS + MIN_TRAY_OBJECTS) {
+            return unknown("Kandidat tidak cukup untuk membuktikan kisi papan dan tiga objek tray.")
         }
 
         fun neighbor(a: CryptoHexEdgeCandidate, b: CryptoHexEdgeCandidate): Boolean {
@@ -103,17 +102,11 @@ object CryptoHexHexLatticeGrouper {
             if (sizeRatio > 1.35f) return false
             val dx = abs(a.centerX - b.centerX).toFloat()
             val dy = abs(a.centerY - b.centerY).toFloat()
-            val horizontalNeighbor = dx in (1.15f * scale)..(1.85f * scale) &&
-                dy <= 0.55f * verticalScale
-            val verticalNeighbor = dy in (1.45f * verticalScale)..(2.55f * verticalScale) &&
-                dx in (0.35f * scale)..(1.15f * scale)
-            return horizontalNeighbor || verticalNeighbor
+            return (dx in (1.15f * scale)..(1.85f * scale) && dy <= 0.55f * verticalScale) ||
+                (dy in (1.45f * verticalScale)..(2.55f * verticalScale) &&
+                    dx in (0.35f * scale)..(1.15f * scale))
         }
 
-        // Restrict board-component discovery to the normalized gameplay field.
-        // The real 352x800 fixtures place browser chrome/HUD above this band and
-        // the three tray tiles below it. This is only a candidate-selection prior;
-        // it never emits coordinates and does not relax edge-support validation.
         val boardCandidates = candidates.filter {
             val normalizedY = it.centerY.toFloat() / scan.height.toFloat()
             normalizedY in 0.22f..0.70f
@@ -123,15 +116,13 @@ object CryptoHexHexLatticeGrouper {
         }
 
         val adjacency = Array(boardCandidates.size) { mutableListOf<Int>() }
-        for (i in boardCandidates.indices) {
-            for (j in i + 1 until boardCandidates.size) {
-                if (neighbor(boardCandidates[i], boardCandidates[j])) {
-                    adjacency[i].add(j)
-                    adjacency[j].add(i)
-                }
+        for (i in boardCandidates.indices) for (j in i + 1 until boardCandidates.size) {
+            if (neighbor(boardCandidates[i], boardCandidates[j])) {
+                adjacency[i].add(j)
+                adjacency[j].add(i)
             }
         }
-        val visited = BooleanArray(candidates.size)
+        val visited = BooleanArray(boardCandidates.size)
         val components = mutableListOf<List<Int>>()
         for (start in boardCandidates.indices) {
             if (visited[start]) continue
@@ -149,12 +140,16 @@ object CryptoHexHexLatticeGrouper {
                     }
                 }
             }
-            if (component.size >= MIN_BOARD_CELLS &&
-                component.count { adjacency[it].size >= MIN_BOARD_NEIGHBORS } >= MIN_BOARD_CELLS
-            ) components.add(component)
+            val supported = component.count { adjacency[it].size >= MIN_BOARD_NEIGHBORS }
+            if (component.size >= MIN_BOARD_CELLS && supported >= MIN_BOARD_CELLS) {
+                components.add(component)
+            }
         }
-        val boardComponent = components.maxByOrNull { it.size }
-            ?: return unknown("Tidak ditemukan kisi heksagonal terhubung yang cukup kuat.")
+        val boardComponent = components.maxByOrNull { component ->
+            val supported = component.count { adjacency[it].size >= MIN_BOARD_NEIGHBORS }
+            supported * 1000 + component.size
+        } ?: return unknown("Tidak ditemukan kisi heksagonal terhubung yang cukup kuat.")
+
         val board = boardComponent.map { boardCandidates[it] }
         val boardBounds = PixelRect(
             board.minOf { it.centerX - it.radiusX },
@@ -165,75 +160,85 @@ object CryptoHexHexLatticeGrouper {
         val boardMeanRadius = board.map { it.radiusX }.average().toFloat()
         val remaining = candidates.filterNot { candidate -> board.any { it === candidate } }
             .filter { it.centerY - it.radiusY >= boardBounds.bottom - boardMeanRadius * 0.25f }
-        if (remaining.size < 3) {
-            val bottomSummary = remaining.sortedBy { it.centerX }.take(24).joinToString(";") {
-                "(${it.centerX},${it.centerY},rx=${it.radiusX},ry=${it.radiusY},edge=${"%.2f".format(java.util.Locale.US, it.edgeSupport)})"
-            }
+        if (remaining.size < MIN_TRAY_OBJECTS) {
             return unknown(
-                "Kandidat alas tiga slot di bawah papan belum lengkap. " +
-                    "frame=${scan.frameId} ${scan.width}x${scan.height}; " +
-                    "input=${scan.candidates.size}; valid=${candidates.size}; " +
-                    "boardCells=${board.size}; boardBounds=(${boardBounds.left},${boardBounds.top},${boardBounds.right},${boardBounds.bottom}); " +
-                    "remainingBelowBoard=${remaining.size}; bottomCandidates=[$bottomSummary]"
+                "Kandidat di bawah papan belum cukup untuk tiga objek tray. " +
+                    "frame=${scan.frameId}; boardCells=${board.size}; " +
+                    "boardBounds=(${boardBounds.left},${boardBounds.top},${boardBounds.right},${boardBounds.bottom}); " +
+                    "remainingBelowBoard=${remaining.size}; consolidated=${scan.consolidatedCandidateCount}"
             )
         }
 
         val slotRadius = remaining.map { it.radiusX }.sorted()[remaining.size / 2]
         val sizeCompatible = remaining.filter {
-            max(it.radiusX, slotRadius).toFloat() / min(it.radiusX, slotRadius).toFloat() <= 1.35f
+            max(it.radiusX, slotRadius).toFloat() / min(it.radiusX, slotRadius).coerceAtLeast(1) <= 1.35f
         }
-        val possibleRows = sizeCompatible.groupBy { it.centerY / max(3, slotRadius / 2) }
-            .values.sortedByDescending { row ->
-                row.distinctBy { it.centerX }.size
+        val rowTolerance = max(4, (slotRadius * 0.65f).toInt())
+        val rowGroups = sizeCompatible.groupBy { it.centerY / rowTolerance }
+            .values.map { it.sortedBy { candidate -> candidate.centerX } }
+            .sortedByDescending { it.size }
+
+        fun clusterRow(row: List<CryptoHexEdgeCandidate>): List<TrayObject> {
+            val clusters = mutableListOf<MutableList<CryptoHexEdgeCandidate>>()
+            row.forEach { candidate ->
+                val compatible = clusters.mapIndexedNotNull { index, cluster ->
+                    val referenceX = cluster.map { it.centerX }.sorted()[cluster.size / 2]
+                    val referenceY = cluster.map { it.centerY }.sorted()[cluster.size / 2]
+                    val referenceRadius = cluster.map { it.radiusX }.sorted()[cluster.size / 2]
+                    val ratio = max(candidate.radiusX, referenceRadius).toFloat() /
+                        min(candidate.radiusX, referenceRadius).coerceAtLeast(1)
+                    val dx = (candidate.centerX - referenceX).toFloat()
+                    val dy = (candidate.centerY - referenceY).toFloat()
+                    val distance = sqrt(dx * dx + dy * dy)
+                    if (ratio <= 1.35f && distance <= max(3f, min(candidate.radiusX, referenceRadius) * 0.85f))
+                        index to distance else null
+                }.minByOrNull { it.second }?.first
+                if (compatible == null) clusters += mutableListOf(candidate)
+                else clusters[compatible] += candidate
             }
-        val row = possibleRows.firstOrNull { it.distinctBy { candidate -> candidate.centerX }.size == 3 }
-            ?: return unknown("Tidak ditemukan tepat tiga kandidat slot pada satu baris.")
-        val slots = row.distinctBy { it.centerX }.sortedBy { it.centerX }
-        if (slots.size != 3) return unknown("Jumlah alas slot tidak tepat tiga.")
-        val averageY = slots.map { it.centerY }.average()
-        if (slots.any { abs(it.centerY - averageY) > max(3.0, slotRadius * 0.35) }) {
-            return unknown("Tiga kandidat slot tidak sejajar secara vertikal.")
+            return clusters.map { TrayObject(it.toList()) }.sortedBy { it.centerX }
         }
-        if (slots.any { it.centerY - it.radiusY < boardBounds.bottom - boardMeanRadius * 0.25f }) {
-            return unknown("Kandidat slot beririsan dengan batas bawah papan.")
+
+        val plausibleRows = rowGroups.map { row -> row to clusterRow(row) }
+            .filter { (_, objects) -> objects.size >= MIN_TRAY_OBJECTS }
+        if (plausibleRows.isEmpty()) {
+            return unknown("Tidak ditemukan tiga objek tray yang terpisah dan sejajar.")
         }
-        val slotBounds = slots.mapIndexed { index, candidate ->
-            index to PixelRect(
-                candidate.centerX - candidate.radiusX,
-                candidate.centerY - candidate.radiusY,
-                candidate.centerX + candidate.radiusX + 1,
-                candidate.centerY + candidate.radiusY + 1
-            )
-        }.toMap()
-        val spacing = slots.zipWithNext().map { (left, right) -> right.centerX - left.centerX }
+        val bestRows = plausibleRows.filter { (_, objects) -> objects.size == MIN_TRAY_OBJECTS }
+        if (bestRows.size != 1) {
+            val counts = plausibleRows.joinToString(",") { it.second.size.toString() }
+            return unknown("Susunan tray ambigu: diperlukan tepat satu baris dengan tiga objek; jumlah klaster kandidat=[$counts].")
+        }
+        val (chosenRow, objects) = bestRows.single()
+        if (objects.size != MIN_TRAY_OBJECTS) return unknown("Jumlah objek tray tidak tepat tiga.")
+        val averageY = objects.map { it.centerY }.average()
+        if (objects.any { abs(it.centerY - averageY) > max(4.0, slotRadius * 0.45) }) {
+            return unknown("Tiga objek tray tidak sejajar secara vertikal.")
+        }
+        if (objects.any { it.bounds.top < boardBounds.bottom - boardMeanRadius * 0.25f }) {
+            return unknown("Objek tray beririsan dengan batas bawah papan.")
+        }
+
+        val slotBounds = objects.mapIndexed { index, obj -> index to obj.bounds }.toMap()
+        val spacing = objects.zipWithNext().map { (left, right) -> right.centerX - left.centerX }
         if (spacing.any { it < slotRadius * 1.5f || it > slotRadius * 5.0f }) {
-            val slotSummary = slots.joinToString(";") {
-                "(${it.centerX},${it.centerY},rx=${it.radiusX},ry=${it.radiusY},edge=${"%.2f".format(java.util.Locale.US, it.edgeSupport)})"
-            }
-            val rowSummary = possibleRows.take(12).mapIndexed { index, group ->
-                val distinct = group.distinctBy { it.centerX }.sortedBy { it.centerX }
-                "row$index=${distinct.take(18).joinToString(";") { "(${it.centerX},${it.centerY},r${it.radiusX}x${it.radiusY},e${"%.2f".format(java.util.Locale.US, it.edgeSupport)})" }}"
-            }.joinToString(" | ")
-            val belowSummary = remaining.sortedWith(compareBy<CryptoHexEdgeCandidate> { it.centerY }.thenBy { it.centerX })
-                .take(100).joinToString(";") {
-                    "(${it.centerX},${it.centerY},r${it.radiusX}x${it.radiusY},e${"%.2f".format(java.util.Locale.US, it.edgeSupport)})"
-                }
             return unknown(
-                "Jarak antar-slot tidak konsisten. frame=${scan.frameId} ${scan.width}x${scan.height}; " +
-                    "boardCells=${board.size}; boardBounds=(${boardBounds.left},${boardBounds.top},${boardBounds.right},${boardBounds.bottom}); " +
-                    "boardMeanRadius=${"%.1f".format(java.util.Locale.US, boardMeanRadius)}; " +
-                    "remainingBelowBoard=${remaining.size}; slotRadius=$slotRadius; spacing=${spacing.joinToString(",")}; " +
-                    "chosenSlots=[$slotSummary]; candidateRows=[$rowSummary]; belowCandidates=[$belowSummary]"
+                "Jarak antar-objek tray tidak konsisten. frame=${scan.frameId}; " +
+                    "boardBounds=(${boardBounds.left},${boardBounds.top},${boardBounds.right},${boardBounds.bottom}); " +
+                    "trayClusters=${objects.size}; rowCandidates=${chosenRow.size}; spacing=${spacing.joinToString(",")}"
             )
         }
+        if (slotBounds.values.toList().zipWithNext().any { (left, right) -> left.right > right.left }) {
+            return unknown("Batas objek tray saling tumpang tindih.")
+        }
+
         return CryptoHexLatticeResult(
             CryptoHexLatticeStatus.VALID, scan.frameId, scan.width, scan.height,
             boardBounds, board, slotBounds,
-            "Kisi papan dan tiga kandidat slot terpisah ditemukan pada frame yang sama."
+            "Kisi papan dan tepat tiga objek tray terpisah ditemukan pada frame yang sama."
         )
     }
 }
-
 
 data class CryptoHexTemporalLatticeResult(
     val temporal: CryptoHexTemporalResult,
