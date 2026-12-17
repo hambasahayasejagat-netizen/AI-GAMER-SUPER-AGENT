@@ -4,6 +4,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val robolectricSdk by configurations.creating
+
+val robolectricSdkDirectory = layout.buildDirectory.dir("robolectric-sdk")
+
+val prepareRobolectricSdk by tasks.registering(Sync::class) {
+    from(robolectricSdk)
+    into(robolectricSdkDirectory)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricSdk)
+    systemProperty("robolectric.dependency.dir", robolectricSdkDirectory.get().asFile.absolutePath)
+}
+
 android {
     namespace = "com.example.aigamebuddy"
     compileSdk = 35
@@ -79,4 +93,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    // Pin API 28's pre-instrumented framework jar; resolve it before tests run.
+    robolectricSdk("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7")
 }
