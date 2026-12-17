@@ -66,4 +66,13 @@ class CryptoHexHexEdgeCandidateExtractorTest {
         assertTrue(result.candidates.isEmpty())
         assertTrue(result.reason.contains("invalid"))
     }
+
+    @Test fun scanReportsRawConsolidatedAndBudgetedCandidateCounts() {
+        val pixels = outlinedHexagon(240, 120, 120, 24, 17)
+        val result = CryptoHexHexEdgeCandidateExtractor.extract(14L, 240, 240, pixels)
+        assertTrue(result.rawCandidateCount >= result.consolidatedCandidateCount)
+        assertTrue(result.consolidatedCandidateCount >= result.candidates.size)
+        assertTrue(result.candidates.size <= 512)
+    }
+
 }
