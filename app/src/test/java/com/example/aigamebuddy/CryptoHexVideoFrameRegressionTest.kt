@@ -60,7 +60,21 @@ class CryptoHexVideoFrameRegressionTest {
 
         val grouped = CryptoHexHexLatticeGrouper.groupAcrossFrames(frames)
         assertEquals(CryptoHexTemporalStatus.VALID, grouped.temporal.status)
-        assertEquals("Real-frame lattice failed: ${grouped.lattice.reason}; latestCandidates=${frames.last().candidates.size}; persistent=${grouped.temporal.persistentCandidates.size}; movingTracks=${grouped.temporal.movingTracks.size}; selectedBoardCells=${grouped.lattice.boardCellCandidates.size}", CryptoHexLatticeStatus.VALID, grouped.lattice.status)
+        val latest = frames.last()
+        val movingSummary = grouped.temporal.movingTracks.take(40).joinToString(" | ") { track ->
+            val observations = track.observations.joinToString(",") { (frame, candidate) ->
+                "$frame@${candidate.centerX},${candidate.centerY}/r${candidate.radiusX}x${candidate.radiusY}"
+            }
+            "[$observations] displacement=${"%.1f".format(java.util.Locale.US, track.centerDisplacement)}"
+        }
+        val diagnostic = "Real-frame lattice failed: ${grouped.lattice.reason}; " +
+            "frame=${latest.frameId} ${latest.width}x${latest.height}; " +
+            "latestCandidates=${latest.candidates.size}; rawCandidates=${latest.rawCandidateCount}; " +
+            "candidateLimitReached=${latest.candidateLimitReached}; " +
+            "persistent=${grouped.temporal.persistentCandidates.size}; " +
+            "movingTracks=${grouped.temporal.movingTracks.size}; movingSummary=$movingSummary; " +
+            "selectedBoardCells=${grouped.lattice.boardCellCandidates.size}"
+        assertEquals(diagnostic, CryptoHexLatticeStatus.VALID, grouped.lattice.status)
         assertEquals(3200L, grouped.lattice.frameId)
         assertEquals(352, grouped.lattice.frameWidth)
         assertEquals(800, grouped.lattice.frameHeight)
