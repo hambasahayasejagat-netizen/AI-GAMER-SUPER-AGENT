@@ -143,7 +143,7 @@ class CryptoHexHexLatticeGrouperTest {
 
     private fun trayCandidates(count: Int = 3): List<CryptoHexEdgeCandidate> =
         (0 until count).map { index ->
-            CryptoHexEdgeCandidate(65 + index * 55, 185, 16, 12, 0.95f)
+            CryptoHexEdgeCandidate(55 + index * 45, 185, 16, 12, 0.95f)
         }
 
     @Test fun latestFrameTrayCandidatesDoNotNeedToPersistAcrossAllFrames() {
