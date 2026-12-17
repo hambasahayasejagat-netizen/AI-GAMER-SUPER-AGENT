@@ -31,7 +31,8 @@ class CalibrationDraftValidatorTest {
         val result = CalibrationDraftValidator.validate(CalibrationDraftState(), 200, 100)
         assertEquals(CalibrationUiStatus.UNCONFIGURED, result.status)
         assertFalse(result.canSave)
-        assertNull(result.rejectionReason)
+        assertTrue(result.rejectionReason!!.contains("Viewport permainan"))
+        assertTrue(result.rejectionReason!!.contains("Status bar Android"))
     }
 
     @Test fun completeCompatibleDraftIsValid() {
@@ -92,6 +93,7 @@ class CalibrationDraftValidatorTest {
         val result = CalibrationDraftValidator.validate(incomplete, 200, 100)
         assertEquals(CalibrationUiStatus.UNCONFIGURED, result.status)
         assertFalse(result.canSave)
+        assertTrue(result.rejectionReason!!.contains("Floating overlay"))
     }
 
     @Test fun rejectsIncorrectSlotIndices() {
