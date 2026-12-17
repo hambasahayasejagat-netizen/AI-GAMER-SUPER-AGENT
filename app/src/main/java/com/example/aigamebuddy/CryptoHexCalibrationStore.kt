@@ -15,9 +15,10 @@ import org.json.JSONObject
 object CryptoHexCalibrationStore {
     private const val PREFS_NAME = "crypto_hex_calibration"
     private const val KEY_REGIONS = "validated_regions_v1"
-    private const val SCHEMA_VERSION = 1
+    private const val SCHEMA_VERSION = 2
+    const val MAX_AGE_MS = 30L * 24L * 60L * 60L * 1000L
 
-    fun save(context: Context, regions: CryptoHexFrameRegions): Boolean {
+    fun save(\n        context: Context,\n        regions: CryptoHexFrameRegions,\n        nowMs: Long = System.currentTimeMillis()\n    ): Boolean {
         if (!regions.isValidFor(regions.calibratedFrameWidth, regions.calibratedFrameHeight)) {
             return false
         }
@@ -25,7 +26,7 @@ object CryptoHexCalibrationStore {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_REGIONS, encode(regions).toString())
+                .putString(KEY_REGIONS, encode(regions, nowMs).toString())
                 .commit()
         } catch (_: Exception) {
             false
@@ -36,7 +37,7 @@ object CryptoHexCalibrationStore {
      * Returns null for absent, malformed, outdated, or dimension-incompatible
      * calibration. Invalid data is never passed to the capture service.
      */
-    fun load(context: Context, frameWidth: Int, frameHeight: Int): CryptoHexFrameRegions? {
+    fun load(\n        context: Context,\n        frameWidth: Int,\n        frameHeight: Int,\n        nowMs: Long = System.currentTimeMillis()\n    ): CryptoHexFrameRegions? {
         if (frameWidth <= 0 || frameHeight <= 0) return null
         val raw = try {
             context.applicationContext
@@ -69,9 +70,9 @@ object CryptoHexCalibrationStore {
         false
     }
 
-    private fun encode(regions: CryptoHexFrameRegions): JSONObject =
+    private fun encode(regions: CryptoHexFrameRegions, savedAtMs: Long): JSONObject =
         JSONObject().apply {
-            put("schemaVersion", SCHEMA_VERSION)
+            put("schemaVersion", SCHEMA_VERSION)\n            put("savedAtMs", savedAtMs)
             put("calibrationId", regions.calibrationId)
             put("frameWidth", regions.calibratedFrameWidth)
             put("frameHeight", regions.calibratedFrameHeight)
