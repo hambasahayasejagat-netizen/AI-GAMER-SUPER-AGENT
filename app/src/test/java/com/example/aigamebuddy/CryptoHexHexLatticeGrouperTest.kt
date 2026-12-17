@@ -215,6 +215,23 @@ class CryptoHexHexLatticeGrouperTest {
         assertTrue(result.lattice.slotBounds.isEmpty())
     }
 
+    @Test fun nearbyMovingTrackWithoutStrongContourOverlapDoesNotRejectSlots() {
+        val board = surfaceBoardCandidates()
+        val slots = trayCandidates()
+        fun frame(frameId: Long, movingX: Int) = surfaceScan(
+            frameId,
+            board + slots + CryptoHexEdgeCandidate(movingX, 185, 16, 12, 0.79f)
+        )
+        val frames = listOf(frame(121L, 20), frame(122L, 30), frame(123L, 39))
+
+        val result = CryptoHexHexLatticeGrouper.groupAcrossFrames(frames)
+
+        assertEquals(CryptoHexTemporalStatus.VALID, result.temporal.status)
+        assertTrue(result.temporal.movingTracks.isNotEmpty())
+        assertEquals(CryptoHexLatticeStatus.VALID, result.lattice.status)
+        assertEquals(setOf(0, 1, 2), result.lattice.slotBounds.keys)
+    }
+
     @Test fun movingTrackMayRejectButNeverCreateATraySlot() {
         val board = surfaceBoardCandidates()
         val stationary = trayCandidates().drop(1)
