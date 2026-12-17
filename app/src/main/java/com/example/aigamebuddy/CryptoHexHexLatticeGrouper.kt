@@ -196,21 +196,21 @@ object CryptoHexHexLatticeGrouper {
         val spacing = slots.zipWithNext().map { (left, right) -> right.centerX - left.centerX }
         if (spacing.any { it < slotRadius * 1.5f || it > slotRadius * 5.0f }) {
             val slotSummary = slots.joinToString(";") {
-                "(\${it.centerX},\${it.centerY},rx=\${it.radiusX},ry=\${it.radiusY},edge=\${"%.2f".format(java.util.Locale.US, it.edgeSupport)})"
+                "(${it.centerX},${it.centerY},rx=${it.radiusX},ry=${it.radiusY},edge=${"%.2f".format(java.util.Locale.US, it.edgeSupport)})"
             }
             val rowSummary = possibleRows.take(12).mapIndexed { index, group ->
                 val distinct = group.distinctBy { it.centerX }.sortedBy { it.centerX }
-                "row\$index=\${distinct.take(18).joinToString(";") { "(\${it.centerX},\${it.centerY},r\${it.radiusX}x\${it.radiusY},e\${"%.2f".format(java.util.Locale.US, it.edgeSupport)})" }}"
+                "row$index=${distinct.take(18).joinToString(";") { "(${it.centerX},${it.centerY},r${it.radiusX}x${it.radiusY},e${"%.2f".format(java.util.Locale.US, it.edgeSupport)})" }}"
             }.joinToString(" | ")
             val belowSummary = remaining.sortedWith(compareBy<CryptoHexEdgeCandidate> { it.centerY }.thenBy { it.centerX })
                 .take(100).joinToString(";") {
-                    "(\${it.centerX},\${it.centerY},r\${it.radiusX}x\${it.radiusY},e\${"%.2f".format(java.util.Locale.US, it.edgeSupport)})"
+                    "(${it.centerX},${it.centerY},r${it.radiusX}x${it.radiusY},e${"%.2f".format(java.util.Locale.US, it.edgeSupport)})"
                 }
             return unknown(
-                "Jarak antar-slot tidak konsisten. frame=\${scan.frameId} \${scan.width}x\${scan.height}; " +
-                    "boardCells=\${board.size}; boardBounds=(\${boardBounds.left},\${boardBounds.top},\${boardBounds.right},\${boardBounds.bottom}); " +
-                    "boardMeanRadius=\${"%.1f".format(java.util.Locale.US, boardMeanRadius)}; " +
-                    "remainingBelowBoard=\${remaining.size}; slotRadius=\$slotRadius; spacing=\${spacing.joinToString(",")}; " +
+                "Jarak antar-slot tidak konsisten. frame=${scan.frameId} ${scan.width}x${scan.height}; " +
+                    "boardCells=${board.size}; boardBounds=(${boardBounds.left},${boardBounds.top},${boardBounds.right},${boardBounds.bottom}); " +
+                    "boardMeanRadius=${"%.1f".format(java.util.Locale.US, boardMeanRadius)}; " +
+                    "remainingBelowBoard=${remaining.size}; slotRadius=$slotRadius; spacing=${spacing.joinToString(",")}; " +
                     "chosenSlots=[$slotSummary]; candidateRows=[$rowSummary]; belowCandidates=[$belowSummary]"
             )
         }
