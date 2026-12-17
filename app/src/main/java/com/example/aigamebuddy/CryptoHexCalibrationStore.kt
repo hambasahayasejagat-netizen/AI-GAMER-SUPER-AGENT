@@ -18,8 +18,12 @@ object CryptoHexCalibrationStore {
     private const val SCHEMA_VERSION = 2
     const val MAX_AGE_MS = 30L * 24L * 60L * 60L * 1000L
 
-    fun save(\n        context: Context,\n        regions: CryptoHexFrameRegions,\n        nowMs: Long = System.currentTimeMillis()\n    ): Boolean {
-        if (!regions.isValidFor(regions.calibratedFrameWidth, regions.calibratedFrameHeight)) {
+    fun save(
+        context: Context,
+        regions: CryptoHexFrameRegions,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (nowMs <= 0L || !regions.isValidFor(regions.calibratedFrameWidth, regions.calibratedFrameHeight)) {
             return false
         }
         return try {
@@ -37,7 +41,12 @@ object CryptoHexCalibrationStore {
      * Returns null for absent, malformed, outdated, or dimension-incompatible
      * calibration. Invalid data is never passed to the capture service.
      */
-    fun load(\n        context: Context,\n        frameWidth: Int,\n        frameHeight: Int,\n        nowMs: Long = System.currentTimeMillis()\n    ): CryptoHexFrameRegions? {
+    fun load(
+        context: Context,
+        frameWidth: Int,
+        frameHeight: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ): CryptoHexFrameRegions? {
         if (frameWidth <= 0 || frameHeight <= 0) return null
         val raw = try {
             context.applicationContext
@@ -47,11 +56,25 @@ object CryptoHexCalibrationStore {
             null
         } ?: return null
 
+        val json = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            clear(context)
+            return null
+        }
+        val savedAtMs = json.optLong("savedAtMs", -1L)
+        if (savedAtMs <= 0L || savedAtMs > nowMs || nowMs - savedAtMs > MAX_AGE_MS) {
+            clear(context)
+            return null
+        }
         val regions = try {
-            decode(JSONObject(raw))
+            decode(json)
         } catch (_: Exception) {
             null
-        } ?: return null
+        } ?: run {
+            clear(context)
+            return null
+        }
 
         if (!regions.isValidFor(frameWidth, frameHeight)) {
             clear(context)
@@ -72,7 +95,8 @@ object CryptoHexCalibrationStore {
 
     private fun encode(regions: CryptoHexFrameRegions, savedAtMs: Long): JSONObject =
         JSONObject().apply {
-            put("schemaVersion", SCHEMA_VERSION)\n            put("savedAtMs", savedAtMs)
+            put("schemaVersion", SCHEMA_VERSION)
+            put("savedAtMs", savedAtMs)
             put("calibrationId", regions.calibrationId)
             put("frameWidth", regions.calibratedFrameWidth)
             put("frameHeight", regions.calibratedFrameHeight)
