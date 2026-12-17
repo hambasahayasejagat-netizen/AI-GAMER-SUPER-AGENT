@@ -31,6 +31,50 @@ object CryptoHexHexLatticeGrouper {
     private const val MIN_BOARD_CELLS = 7
     private const val MIN_BOARD_NEIGHBORS = 2
 
+    /**
+     * Temporal entry point: only candidates persistent across the supplied
+     * frames are considered for the latest-frame lattice. Candidate bounds
+     * are taken from the latest bitmap itself so downstream frame identity
+     * remains exact; moving residuals are never passed to the lattice grouper.
+     */
+    fun groupAcrossFrames(scans: List<CryptoHexEdgeScan>): CryptoHexTemporalLatticeResult {
+        val temporal = CryptoHexTemporalCandidateTracker.analyze(scans)
+        val latest = scans.maxByOrNull { it.frameId }
+        if (temporal.status != CryptoHexTemporalStatus.VALID || latest == null) {
+            val unknown = CryptoHexLatticeResult(
+                CryptoHexLatticeStatus.UNKNOWN, latest?.frameId ?: 0L,
+                latest?.width ?: 0, latest?.height ?: 0,
+                null, emptyList(), emptyMap(), temporal.reason
+            )
+            return CryptoHexTemporalLatticeResult(temporal, unknown)
+        }
+        val selected = mutableListOf<CryptoHexEdgeCandidate>()
+        temporal.persistentCandidates.forEach { stable ->
+            val match = latest.candidates
+                .filter { candidate -> selected.none { it === candidate } }
+                .mapNotNull { candidate ->
+                    val dx = (candidate.centerX - stable.centerX).toFloat()
+                    val dy = (candidate.centerY - stable.centerY).toFloat()
+                    val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+                    val tolerance = max(3f, min(candidate.radiusX, stable.radiusX) * 0.45f)
+                    if (distance <= tolerance) candidate to distance else null
+                }
+                .minByOrNull { it.second }?.first
+            if (match != null) selected += match
+        }
+        val filtered = latest.copy(
+            candidates = selected,
+            reason = "Only temporally persistent candidates from the latest frame."
+        )
+        val lattice = if (selected.size >= MIN_BOARD_CELLS + 3) group(filtered) else
+            CryptoHexLatticeResult(
+                CryptoHexLatticeStatus.UNKNOWN, latest.frameId, latest.width, latest.height,
+                null, emptyList(), emptyMap(),
+                "Kandidat persisten pada frame terbaru belum cukup untuk papan dan tiga slot."
+            )
+        return CryptoHexTemporalLatticeResult(temporal, lattice)
+    }
+
     fun group(scan: CryptoHexEdgeScan): CryptoHexLatticeResult {
         fun unknown(reason: String) = CryptoHexLatticeResult(
             CryptoHexLatticeStatus.UNKNOWN, scan.frameId, scan.width, scan.height,
@@ -149,3 +193,9 @@ object CryptoHexHexLatticeGrouper {
         )
     }
 }
+
+
+data class CryptoHexTemporalLatticeResult(
+    val temporal: CryptoHexTemporalResult,
+    val lattice: CryptoHexLatticeResult
+)
