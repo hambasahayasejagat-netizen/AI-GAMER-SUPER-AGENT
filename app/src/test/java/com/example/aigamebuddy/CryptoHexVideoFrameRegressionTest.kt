@@ -61,7 +61,7 @@ class CryptoHexVideoFrameRegressionTest {
                 "$index=(${rect.left},${rect.top},${rect.right},${rect.bottom})"
             }
             "frame=${frame.frameId} status=${lattice.status} candidates=${frame.candidates.size} " +
-                "raw=${frame.rawCandidateCount} limit=${frame.candidateLimitReached} " +
+                "raw=${frame.rawCandidateCount} consolidated=${frame.consolidatedCandidateCount} limit=${frame.candidateLimitReached} " +
                 "boardCells=${lattice.boardCellCandidates.size} boardBounds=$bounds slots=[$slots] " +
                 "reason=${lattice.reason}"
         }
@@ -87,7 +87,7 @@ class CryptoHexVideoFrameRegressionTest {
         val diagnostic = "Real-frame lattice failed: ${grouped.lattice.reason}; " +
             "frame=${latest.frameId} ${latest.width}x${latest.height}; " +
             "latestCandidates=${latest.candidates.size}; rawCandidates=${latest.rawCandidateCount}; " +
-            "candidateLimitReached=${latest.candidateLimitReached}; " +
+            "candidateLimitReached=${latest.candidateLimitReached}; consolidated=${latest.consolidatedCandidateCount}; " +
             "persistent=${grouped.temporal.persistentCandidates.size}; " +
             "movingTracks=${grouped.temporal.movingTracks.size}; movingSummary=$movingSummary; " +
             "selectedBoardCells=${grouped.lattice.boardCellCandidates.size}"
