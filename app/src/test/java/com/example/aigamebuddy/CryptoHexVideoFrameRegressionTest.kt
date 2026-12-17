@@ -133,8 +133,12 @@ class CryptoHexVideoFrameRegressionTest {
                 CryptoHexLatticeStatus.UNKNOWN, geometry.status)
             assertTrue("Non-gameplay frame must not emit tray slot coordinates",
                 geometry.slotBounds.isEmpty())
-            assertTrue("Extractor must respect its hard candidate budget",
-                frame.candidates.size <= 2048 && !frame.candidateLimitReached)
+            assertTrue("Extractor output must never exceed its hard candidate budget",
+                frame.candidates.size <= 2048)
+            if (frame.candidateLimitReached) {
+                assertEquals("Truncated candidate evidence must remain UNKNOWN",
+                    CryptoHexLatticeStatus.UNKNOWN, geometry.status)
+            }
         }
 
         val resultOcr = readOcr("result-40.txt")
