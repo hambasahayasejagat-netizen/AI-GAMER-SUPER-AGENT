@@ -58,8 +58,8 @@ object CryptoHexHexLatticeGrouper {
             return temporalUnknown("Batas kandidat tercapai pada salah satu frame temporal; bukti tidak lengkap.")
         }
         val surfaces = scans.map { it.boardSurfaceBounds }
-        if (surfaces.any { it != null } && surfaces.any { it == null }) {
-            return temporalUnknown("Bukti permukaan papan tidak tersedia secara konsisten pada semua frame.")
+        if (surfaces.any { it == null }) {
+            return temporalUnknown("Permukaan papan belum terbukti pada setiap frame temporal.")
         }
         val knownSurfaces = surfaces.filterNotNull()
         if (knownSurfaces.isNotEmpty()) {
