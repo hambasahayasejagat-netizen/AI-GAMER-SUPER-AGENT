@@ -5,16 +5,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CryptoHexHexLatticeGrouperTest {
-    private fun sampleScan(includeThreeSlots: Boolean = true): CryptoHexEdgeScan {
+    private fun sampleScan(
+        includeThreeSlots: Boolean = true,
+        perspective: Boolean = false
+    ): CryptoHexEdgeScan {
         val candidates = mutableListOf<CryptoHexEdgeCandidate>()
-        // Three staggered rows of flat-top hexagonal cells form a connected lattice.
+        // A flat-top honeycomb lattice. The perspective variant gradually
+        // reduces cell size and spacing toward the far side of the board.
         for (row in 0 until 3) {
+            val radiusX = if (perspective) listOf(10, 9, 8)[row] else 10
+            val radiusY = if (perspective) listOf(8, 7, 6)[row] else 8
+            val horizontalStep = if (perspective) listOf(15, 14, 12)[row] else 15
+            val verticalOffset = if (perspective) listOf(0, 15, 28)[row] else row * 16
+            val stagger = if (row % 2 == 1) horizontalStep / 2 else 0
             for (column in 0 until 3) {
                 candidates += CryptoHexEdgeCandidate(
-                    centerX = 55 + column * 30 + if (row % 2 == 1) 15 else 0,
-                    centerY = 70 + row * 16,
-                    radiusX = 10,
-                    radiusY = 8,
+                    centerX = 55 + column * horizontalStep + stagger,
+                    centerY = 70 + verticalOffset,
+                    radiusX = radiusX,
+                    radiusY = radiusY,
                     edgeSupport = 0.91f
                 )
             }
@@ -35,6 +44,13 @@ class CryptoHexHexLatticeGrouperTest {
         assertEquals(setOf(0, 1, 2), result.slotBounds.keys)
         assertTrue(result.slotBounds[0]!!.right < result.slotBounds[1]!!.left)
         assertTrue(result.slotBounds[1]!!.right < result.slotBounds[2]!!.left)
+    }
+
+    @Test fun groupsBoardUnderGradualPerspectiveSizeChange() {
+        val result = CryptoHexHexLatticeGrouper.group(sampleScan(perspective = true))
+        assertEquals(CryptoHexLatticeStatus.VALID, result.status)
+        assertEquals(9, result.boardCellCandidates.size)
+        assertEquals(setOf(0, 1, 2), result.slotBounds.keys)
     }
 
     @Test fun missingSlotCandidatesRemainUnknown() {
@@ -59,11 +75,13 @@ class CryptoHexHexLatticeGrouperTest {
     }
 
     @Test fun invalidCandidatesAreDiscardedAndFrameIdentityPreserved() {
-        val scan = sampleScan().copy(
-            candidates = sampleScan().candidates + CryptoHexEdgeCandidate(500, 500, 10, 8, 1f)
+        val base = sampleScan()
+        val scan = base.copy(
+            candidates = base.candidates + CryptoHexEdgeCandidate(500, 500, 10, 8, 1f)
         )
         val result = CryptoHexHexLatticeGrouper.group(scan)
         assertEquals(42L, result.frameId)
         assertEquals(CryptoHexLatticeStatus.VALID, result.status)
+        assertEquals(9, result.boardCellCandidates.size)
     }
 }
