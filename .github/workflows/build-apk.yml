@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ "main", "develop", "setup/**", "feature/automatic-calibration-foundation" ]
+    branches: [ "main", "develop", "setup/**", "feature/automatic-calibration-foundation", "experiment/**" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -89,6 +89,7 @@ jobs:
           retention-days: 7
 
       - name: Validate permanent Android signing secrets
+        if: ${{ !startsWith(github.ref, 'refs/heads/experiment/') }}
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -105,6 +106,7 @@ jobs:
           done
 
       - name: Restore permanent Android signing key
+        if: ${{ !startsWith(github.ref, 'refs/heads/experiment/') }}
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -117,6 +119,7 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/android-signing/release.jks" -storepass "$KEYSTORE_PASSWORD" >/dev/null
 
       - name: Build signed release APK with retries
+        if: ${{ !startsWith(github.ref, 'refs/heads/experiment/') }}
         env:
           APP_VERSION_CODE: ${{ github.run_number }}
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/android-signing/release.jks
@@ -136,6 +139,7 @@ jobs:
           exit "$result"
 
       - name: Publish signed APK directly to GitHub Releases
+        if: ${{ !startsWith(github.ref, 'refs/heads/experiment/') }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-build-${{ github.run_number }}
