@@ -314,17 +314,55 @@ object CryptoHexHexLatticeGrouper {
             }
 
             val objects = plausibleRows.single().sortedBy { it.centerX }
+            // A moving track is only contradictory when its latest observed
+            // contour is geometrically compatible with, and substantially
+            // overlaps, a detected tray candidate. Proximity alone is not
+            // evidence of identity: small board/UI edge fragments often pass
+            // near the tray in the original gameplay capture.
+            fun trackOverlapsSlot(trackCandidate: CryptoHexEdgeCandidate, slotCandidate: CryptoHexEdgeCandidate): Boolean {
+                val ratioX = max(trackCandidate.radiusX, slotCandidate.radiusX).toFloat() /
+                    min(trackCandidate.radiusX, slotCandidate.radiusX).coerceAtLeast(1)
+                val ratioY = max(trackCandidate.radiusY, slotCandidate.radiusY).toFloat() /
+                    min(trackCandidate.radiusY, slotCandidate.radiusY).coerceAtLeast(1)
+                if (ratioX > 1.35f || ratioY > 1.35f) return false
+
+                val left = max(
+                    trackCandidate.centerX - trackCandidate.radiusX,
+                    slotCandidate.centerX - slotCandidate.radiusX
+                )
+                val top = max(
+                    trackCandidate.centerY - trackCandidate.radiusY,
+                    slotCandidate.centerY - slotCandidate.radiusY
+                )
+                val right = min(
+                    trackCandidate.centerX + trackCandidate.radiusX + 1,
+                    slotCandidate.centerX + slotCandidate.radiusX + 1
+                )
+                val bottom = min(
+                    trackCandidate.centerY + trackCandidate.radiusY + 1,
+                    slotCandidate.centerY + slotCandidate.radiusY + 1
+                )
+                val intersection = (right - left).coerceAtLeast(0) *
+                    (bottom - top).coerceAtLeast(0)
+                val trackArea = (2 * trackCandidate.radiusX + 1) *
+                    (2 * trackCandidate.radiusY + 1)
+                val slotArea = (2 * slotCandidate.radiusX + 1) *
+                    (2 * slotCandidate.radiusY + 1)
+                val smallerArea = min(trackArea, slotArea).coerceAtLeast(1)
+                val overlapOfSmaller = intersection.toFloat() / smallerArea.toFloat()
+                return overlapOfSmaller >= 0.55f
+            }
+
             val movingConflict = objects.any { slotCandidate ->
                 movingTracks.any { track ->
                     val last = track.observations.lastOrNull()
                     if (last == null || last.first != scan.frameId ||
-                        track.centerDisplacement <= max(4f, boardMeanRadius * 1.50f)
+                        track.centerDisplacement <= max(4f, boardMeanRadius * 1.50f) ||
+                        last.second.edgeSupport < 0.70f
                     ) {
                         false
                     } else {
-                        val dx = (last.second.centerX - slotCandidate.centerX).toFloat()
-                        val dy = (last.second.centerY - slotCandidate.centerY).toFloat()
-                        sqrt(dx * dx + dy * dy) <= mergeDistance
+                        trackOverlapsSlot(last.second, slotCandidate)
                     }
                 }
             }
