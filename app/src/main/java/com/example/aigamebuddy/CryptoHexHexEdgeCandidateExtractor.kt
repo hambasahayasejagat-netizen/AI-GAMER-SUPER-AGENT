@@ -28,7 +28,9 @@ data class CryptoHexEdgeScan(
     val reason: String,
     val rawCandidateCount: Int = candidates.size,
     val candidateLimitReached: Boolean = false,
-    val consolidatedCandidateCount: Int = candidates.size
+    val consolidatedCandidateCount: Int = candidates.size,
+    /** Full-frame color-component bounds of the Crypto Hex board surface, when proven. */
+    val boardSurfaceBounds: PixelRect? = null
 )
 
 object CryptoHexHexEdgeCandidateExtractor {
@@ -193,7 +195,8 @@ object CryptoHexHexEdgeCandidateExtractor {
                 else "Overlapping hypotheses consolidated; spatially balanced candidates await board and tray validation.",
             rawCandidateCount = raw.size,
             candidateLimitReached = candidateLimitReached,
-            consolidatedCandidateCount = consolidated.size
+            consolidatedCandidateCount = consolidated.size,
+            boardSurfaceBounds = CryptoHexBoardSurfaceDetector.detect(width, height, argb)
         )
     }
 }
