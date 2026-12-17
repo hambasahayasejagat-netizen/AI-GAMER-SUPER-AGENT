@@ -38,6 +38,17 @@ jobs:
       - name: Run frame geometry and crop unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
 
+      - name: Upload Robolectric unit test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: robolectric-test-results-${{ github.run_number }}
+          path: |
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Validate permanent Android signing secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
