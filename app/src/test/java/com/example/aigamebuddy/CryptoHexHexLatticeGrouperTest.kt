@@ -249,4 +249,26 @@ class CryptoHexHexLatticeGrouperTest {
         assertTrue(result.lattice.slotBounds.isEmpty())
     }
 
+    @Test fun bridgeHypothesisCannotMergeIndependentTrayObjectsIntoThreeSlots() {
+        val board = surfaceBoardCandidates()
+        // Four independently supported tray-object hypotheses are present.
+        // A weaker contour between the first two can connect them transitively
+        // under proximity-only union-find, collapsing four objects into three.
+        val independentObjects = listOf(65, 85, 125, 165).map { x ->
+            CryptoHexEdgeCandidate(x, 185, 10, 8, 0.95f)
+        }
+        val bridgeHypothesis = CryptoHexEdgeCandidate(75, 185, 10, 8, 0.99f)
+        val scan = surfaceScan(131L, board + independentObjects + bridgeHypothesis)
+
+        val result = CryptoHexHexLatticeGrouper.group(scan)
+
+        assertEquals(
+            "A bridge contour must not merge two independently supported tray objects into a false three-slot result",
+            CryptoHexLatticeStatus.UNKNOWN,
+            result.status
+        )
+        assertTrue("Ambiguous bridge evidence must not emit slot coordinates",
+            result.slotBounds.isEmpty())
+    }
+
 }
