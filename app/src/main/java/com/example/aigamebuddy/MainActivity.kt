@@ -172,6 +172,8 @@ class MainActivity : ComponentActivity() {
                                     appendLine("Waktu: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())}")
                                     appendLine("Pengamatan layar berjalan: ${ScreenCaptureService.isRunning()}")
                                     appendLine("Frame tersedia: ${frame != null}")
+                                    appendLine("Frame ID tangkapan terbaru: ${ScreenCaptureService.getLatestFrameId()}")
+                                    appendLine("Kalibrasi sementara aktif: ${ScreenCaptureService.hasCryptoHexFrameRegions()}")
                                     appendLine("Ukuran frame terakhir (Base64 chars): ${frame?.length ?: 0}")
                                     val ocr = ScreenCaptureService.getLatestOcrSnapshot()
                                     appendLine("OCR offline tersedia: ${ocr != null}")
@@ -250,9 +252,9 @@ class MainActivity : ComponentActivity() {
 
 
 /**
- * UI-only calibration draft. It deliberately has no persistence, frame-region
- * setter, or gesture/control connection until live-frame previews and the
- * complete validator are implemented and tested.
+ * Temporary in-memory calibration only. Validated regions are supplied to the
+ * capture service for HUD OCR and cleared when this panel leaves composition.
+ * No persistence or gesture/control connection is provided.
  */
 @Composable
 private fun CalibrationDraftPanel() {
@@ -262,6 +264,10 @@ private fun CalibrationDraftPanel() {
     var validationStatus by remember { mutableStateOf("BELUM DIKALIBRASI") }
     var validationReason by remember { mutableStateOf<String?>(null) }
 
+    DisposableEffect(Unit) {
+        onDispose { ScreenCaptureService.setCryptoHexFrameRegions(null) }
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
             val frame = ScreenCaptureService.getLatestFrameBitmapCopy()
@@ -270,6 +276,7 @@ private fun CalibrationDraftPanel() {
                 preview = FiveCropPreviewState()
                 validationStatus = "MENUNGGU FRAME"
                 validationReason = null
+                ScreenCaptureService.setCryptoHexFrameRegions(null)
             } else {
                 val values = bounds.toMap()
                 val width = frame.width
@@ -317,6 +324,9 @@ private fun CalibrationDraftPanel() {
                     forbiddenZones=draft.forbiddenZones.values.filterNotNull().toList(),
                     calibrationId="preview-only", calibratedFrameWidth=width, calibratedFrameHeight=height
                 ) else null
+                // Feed only a fully validated, frame-size-matched draft to OCR.
+                // The service preserves equal instances to avoid invalidating in-flight OCR.
+                ScreenCaptureService.setCryptoHexFrameRegions(regions)
 
                 val next=withContext(Dispatchers.Default) {
                     try {
@@ -340,7 +350,7 @@ private fun CalibrationDraftPanel() {
     }
 
     Text("Panel Kalibrasi Crypto Hex",style=MaterialTheme.typography.titleLarge)
-    Text("Draf UI saja. Preview memakai dimensi frame MediaProjection aktual; tidak ada koordinat bawaan atau screenshot referensi.",style=MaterialTheme.typography.bodySmall)
+    Text("Kalibrasi sementara hanya di memori. Preview dan OCR memakai frame MediaProjection aktual; tidak ada koordinat bawaan atau screenshot referensi.",style=MaterialTheme.typography.bodySmall)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text("Status: $validationStatus",style=MaterialTheme.typography.titleMedium)
@@ -372,7 +382,7 @@ private fun CalibrationDraftPanel() {
     OutlinedButton(onClick={ /* Preview-only stage. */ },enabled=false,modifier=Modifier.fillMaxWidth()) {
         Text("Simpan kalibrasi — belum tersedia")
     }
-    Text("Tidak memanggil setCryptoHexFrameRegions, tidak menyimpan kalibrasi, dan tidak menjalankan gesture/drag. Autopilot tetap terkunci.",style=MaterialTheme.typography.bodySmall)
+    Text("Kalibrasi valid hanya aktif selama panel terbuka. Tidak ada penyimpanan permanen atau gesture/drag; Autopilot tetap terkunci.",style=MaterialTheme.typography.bodySmall)
 }
 
 private data class FiveCropPreviewState(
