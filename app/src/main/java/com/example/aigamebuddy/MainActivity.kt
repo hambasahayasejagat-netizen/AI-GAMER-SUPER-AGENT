@@ -179,6 +179,7 @@ class MainActivity : ComponentActivity() {
                                     appendLine("OCR offline tersedia: ${ocr != null}")
                                     appendLine("Status OCR: ${ocr?.status ?: "BELUM ADA SNAPSHOT"}")
                                     appendLine("Frame ID OCR: ${ocr?.frameId ?: "?"}")
+                                    appendLine("Selisih frame tangkapan/OCR: ${ocr?.let { (ScreenCaptureService.getLatestFrameId() - it.frameId).coerceAtLeast(0L) } ?: "?"}")
                                     appendLine("Request ID OCR: ${ocr?.requestId ?: "?"}")
                                     appendLine("Usia snapshot OCR (ms): ${ocr?.let { (android.os.SystemClock.elapsedRealtime() - it.updatedAtElapsedRealtimeMs).coerceAtLeast(0L) } ?: "?"}")
                                     appendLine("Error OCR: ${ocr?.errorMessage ?: "-"}")
