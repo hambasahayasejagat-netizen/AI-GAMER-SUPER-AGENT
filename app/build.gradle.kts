@@ -4,7 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val robolectricSdk by configurations.creating
+val robolectricSdkApi28 by configurations.creating
+val robolectricSdkApi35 by configurations.creating
 
 val robolectricSdkDirectory = layout.buildDirectory.dir("robolectric-sdk")
 val robolectricSdkJarNames = listOf(
@@ -14,7 +15,8 @@ val robolectricSdkJarNames = listOf(
 
 val prepareRobolectricSdk by tasks.registering(Sync::class) {
     // Preserve Maven artifact filenames so LocalDependencyResolver can find each exact SDK.
-    from(robolectricSdk)
+    from(robolectricSdkApi28)
+    from(robolectricSdkApi35)
     into(robolectricSdkDirectory)
 
     doLast {
@@ -126,6 +128,6 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     // Pin API 28's pre-instrumented framework jar; resolve it before tests run.
     // Keep both exact SDK artifacts available to LocalDependencyResolver.
-    robolectricSdk("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7")
-    robolectricSdk("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+    robolectricSdkApi28("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7")
+    robolectricSdkApi35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
