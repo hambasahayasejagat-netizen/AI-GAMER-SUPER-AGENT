@@ -49,9 +49,9 @@ class CryptoHexVideoFrameRegressionTest {
             assertEquals(800, it.height)
             assertTrue("Expected pixel candidates on real gameplay frame", it.candidates.isNotEmpty())
             val surface = it.boardSurfaceBounds
-            assertTrue("Expected a board-shaped color surface on real gameplay pixels", surface != null)
+                ?: throw AssertionError("Expected a board-shaped color surface on real gameplay pixels")
             assertTrue("Board surface must be inside the actual frame",
-                surface!!.isInside(it.width, it.height))
+                surface.isInside(it.width, it.height))
             assertTrue("Board surface must occupy a substantial frame region",
                 surface.right - surface.left >= it.width * 0.55f &&
                     surface.bottom - surface.top >= it.height * 0.25f)
