@@ -36,7 +36,7 @@ jobs:
           cache-read-only: false
 
       - name: Run frame geometry and crop unit tests
-        run: gradle --no-daemon :app:testDebugUnitTest
+        run: gradle --no-daemon --no-parallel :app:testDebugUnitTest
 
       - name: Upload Robolectric unit test diagnostics
         if: always()
