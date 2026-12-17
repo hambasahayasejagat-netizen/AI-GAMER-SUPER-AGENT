@@ -84,7 +84,8 @@ class CryptoHexVideoFrameRegressionTest {
             }
             "[$observations] displacement=${"%.1f".format(java.util.Locale.US, track.centerDisplacement)}"
         }
-        val diagnostic = "Real-frame lattice failed: ${grouped.lattice.reason}; " +
+        val frameCounts = frames.joinToString(" | ") { frame -> "frame=${frame.frameId}:raw=${frame.rawCandidateCount},consolidated=${frame.consolidatedCandidateCount},selected=${frame.candidates.size},limit=${frame.candidateLimitReached}" }
+        val diagnostic = "Real-frame lattice failed: ${grouped.lattice.reason}; perFrame=[$frameCounts]; " +
             "frame=${latest.frameId} ${latest.width}x${latest.height}; " +
             "latestCandidates=${latest.candidates.size}; rawCandidates=${latest.rawCandidateCount}; " +
             "candidateLimitReached=${latest.candidateLimitReached}; consolidated=${latest.consolidatedCandidateCount}; " +
