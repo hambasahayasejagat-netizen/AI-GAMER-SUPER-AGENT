@@ -65,6 +65,15 @@ jobs:
             echo "Pixel OCR ready: ${frame}.txt"
           done
 
+      - name: Upload extracted original video frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cryptohex-original-frames-${{ github.run_number }}
+          path: app/src/test/resources/cryptohex-video-fixtures/*.jpg
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Run frame geometry and crop unit tests
         run: gradle --no-daemon --no-parallel :app:testDebugUnitTest
 
