@@ -1,9 +1,11 @@
 package com.example.aigamebuddy
 
+import android.os.SystemClock
+
 data class CryptoHexOcrSnapshot(
     val text: String,
     val screenDetection: CryptoHexScreenDetection,
-    val capturedAtMs: Long,
+    val updatedAtElapsedRealtimeMs: Long,
     val frameId: Long = 0L,
     val requestId: Long? = null,
     val status: CryptoHexOcrStatus = if (text.isBlank()) CryptoHexOcrStatus.EMPTY else CryptoHexOcrStatus.SUCCESS,
