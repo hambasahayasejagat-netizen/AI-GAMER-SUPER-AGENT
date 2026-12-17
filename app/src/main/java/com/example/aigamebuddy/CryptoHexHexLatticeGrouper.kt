@@ -318,7 +318,7 @@ object CryptoHexHexLatticeGrouper {
                 movingTracks.any { track ->
                     val last = track.observations.lastOrNull()
                     if (last == null || last.first != scan.frameId ||
-                        track.centerDisplacement <= max(4f, boardMeanRadius * 1.20f)
+                        track.centerDisplacement <= max(4f, boardMeanRadius * 1.50f)
                     ) {
                         false
                     } else {
