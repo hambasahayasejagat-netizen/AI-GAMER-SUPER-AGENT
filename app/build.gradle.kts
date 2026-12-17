@@ -30,6 +30,13 @@ val prepareRobolectricSdk by tasks.registering(Sync::class) {
 }
 
 tasks.withType<Test>().configureEach {
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+    }
     dependsOn(prepareRobolectricSdk)
     systemProperty("robolectric.dependency.dir", robolectricSdkDirectory.get().asFile.absolutePath)
     systemProperty("robolectric.offline", "true")
