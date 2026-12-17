@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
                                     appendLine("Status OCR: ${ocr?.status ?: "BELUM ADA SNAPSHOT"}")
                                     appendLine("Frame ID OCR: ${ocr?.frameId ?: "?"}")
                                     appendLine("Request ID OCR: ${ocr?.requestId ?: "?"}")
-                                    appendLine("Waktu OCR (elapsed ms): ${ocr?.capturedAtMs ?: "?"}")
+                                    appendLine("Usia snapshot OCR (ms): ${ocr?.let { (android.os.SystemClock.elapsedRealtime() - it.updatedAtElapsedRealtimeMs).coerceAtLeast(0L) } ?: "?"}")
                                     appendLine("Error OCR: ${ocr?.errorMessage ?: "-"}")
                                     appendLine("Tipe layar OCR: ${ocr?.screenDetection?.screenType ?: "BELUM TERBACA"}")
                                     appendLine("Timer OCR (detik): ${ocr?.screenDetection?.timerSeconds ?: "?"}")
