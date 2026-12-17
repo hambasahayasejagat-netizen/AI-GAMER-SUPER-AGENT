@@ -58,7 +58,7 @@ object CryptoHexScreenDetector {
     )
     private val resultTokens = listOf(
         "you win", "game over", "your score", "play again", "claim reward",
-        "submitting", "result", "initializing"
+        "submitting", "result", "initializing", "power +", "go home", "choose game"
     )
     private val cooldownTokens = listOf("wait", "cooldown", "try again")
     private val otherGameTokens = listOf("coinclick", "coin click", "dr. hamster", "dr hamster")
