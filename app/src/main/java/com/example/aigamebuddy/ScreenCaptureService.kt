@@ -29,6 +29,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.google.android.gms.tasks.Tasks
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 class ScreenCaptureService : Service() {
@@ -44,6 +45,7 @@ class ScreenCaptureService : Service() {
         private var latestPreviewFrame: Bitmap? = null
         private val latestFrame = AtomicReference<String?>(null)
         private val latestOcr = AtomicReference<CryptoHexOcrSnapshot?>(null)
+        private val latestFrameId = AtomicLong(0L)
         private val frameRegions = AtomicReference<CryptoHexFrameRegions?>(null)
         private val running = AtomicBoolean(false)
         fun getLatestFrameBase64(): String? = latestFrame.get()
@@ -71,6 +73,7 @@ class ScreenCaptureService : Service() {
     private var workerHandler: Handler? = null
     private var textRecognizer: TextRecognizer? = null
     private val ocrInFlight = AtomicBoolean(false)
+    private val ocrCycleGuard = CryptoHexOcrCycleGuard()
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
 
@@ -163,6 +166,7 @@ class ScreenCaptureService : Service() {
                 latestFrame.set(Base64.encodeToString(jpeg, Base64.NO_WRAP))
 
                 val now = SystemClock.elapsedRealtime()
+                val frameId = latestFrameId.incrementAndGet()
                 if (now - lastPreviewFrameAtMs >= PREVIEW_FRAME_INTERVAL_MS) {
                     val snapshot = cropped.copy(Bitmap.Config.ARGB_8888, false)
                     if (snapshot != null) {
@@ -182,54 +186,69 @@ class ScreenCaptureService : Service() {
                     ocrInFlight.compareAndSet(false, true)
                 ) {
                     lastOcrAtMs = now
+                    val request = ocrCycleGuard.begin(frameId)
+                    latestOcr.set(CryptoHexOcrParser.processing(frameId, request.requestId, now))
                     val scoreCrop = regions.scoreCrop(cropped)
                     val timerCrop = regions.timerCrop(cropped)
                     if (scoreCrop == null || timerCrop == null) {
                         scoreCrop?.recycle()
                         timerCrop?.recycle()
                         cropped.recycle()
-                        latestOcr.set(CryptoHexOcrParser.parse(""))
-                        ocrInFlight.set(false)
+                        if (ocrCycleGuard.finish(request)) {
+                            latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now, IllegalStateException("HUD crop unavailable")))
+                            ocrInFlight.set(false)
+                        }
                     } else {
                         try {
                             val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop, 0))
                             val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop, 0))
                             Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener {
                                 try {
-                                    if (scoreTask.isSuccessful && timerTask.isSuccessful) {
-                                        val hudText = "Score ${scoreTask.result.text} Timer ${timerTask.result.text}"
-                                        // Board geometry is not yet detected, so GAMEPLAY remains unconfirmed.
-                                        latestOcr.set(
-                                            CryptoHexOcrParser.parse(
-                                                hudText,
-                                                gameHudValidated = true,
-                                                boardStructureConfirmed = false
-                                            )
-                                        )
-                                    } else {
-                                        latestOcr.set(CryptoHexOcrParser.parse(""))
+                                    if (ocrCycleGuard.isCurrent(request)) {
+                                        try {
+                                            if (scoreTask.isSuccessful && timerTask.isSuccessful) {
+                                                val hudText = "Score ${scoreTask.result.text} Timer ${timerTask.result.text}"
+                                                val status = if (hudText.isBlank() || scoreTask.result.text.isBlank() || timerTask.result.text.isBlank())
+                                                    CryptoHexOcrStatus.EMPTY else CryptoHexOcrStatus.SUCCESS
+                                                latestOcr.set(
+                                                    CryptoHexOcrParser.parse(
+                                                        hudText,
+                                                        capturedAtMs = now,
+                                                        gameHudValidated = true,
+                                                        frameId = frameId,
+                                                        requestId = request.requestId,
+                                                        status = status
+                                                    )
+                                                )
+                                            } else {
+                                                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now,
+                                                    IllegalStateException("ML Kit OCR task failed")))
+                                            }
+                                        } catch (error: Exception) {
+                                            latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now, error))
+                                        }
                                     }
-                                } catch (_: Exception) {
-                                    latestOcr.set(CryptoHexOcrParser.parse(""))
                                 } finally {
                                     if (!scoreCrop.isRecycled) scoreCrop.recycle()
                                     if (!timerCrop.isRecycled) timerCrop.recycle()
                                     if (!cropped.isRecycled) cropped.recycle()
-                                    ocrInFlight.set(false)
+                                    if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
                                 }
                             }
-                        } catch (_: Exception) {
+                        } catch (error: Exception) {
                             if (!scoreCrop.isRecycled) scoreCrop.recycle()
                             if (!timerCrop.isRecycled) timerCrop.recycle()
                             if (!cropped.isRecycled) cropped.recycle()
-                            latestOcr.set(CryptoHexOcrParser.parse(""))
-                            ocrInFlight.set(false)
+                            if (ocrCycleGuard.finish(request)) {
+                                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now, error))
+                                ocrInFlight.set(false)
+                            }
                         }
                     }
                 } else {
                     // Without an explicit device calibration, never OCR the full screen.
                     cropped.recycle()
-                    if (regions == null) latestOcr.set(CryptoHexOcrParser.parse(""))
+                    if (regions == null) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
                 }
             } catch (_: Exception) {
                 // Lewati frame yang gagal diproses.
@@ -285,6 +304,7 @@ class ScreenCaptureService : Service() {
         workerHandler = null
         textRecognizer?.close()
         textRecognizer = null
+        ocrCycleGuard.cancelCycle()
         ocrInFlight.set(false)
         lastOcrAtMs = 0L
         lastPreviewFrameAtMs = 0L
