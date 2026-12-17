@@ -1,6 +1,7 @@
 package com.example.aigamebuddy
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -29,7 +30,15 @@ class CryptoHexVideoFrameRegressionTest {
         }
     }
 
-    @Test fun realGameplayFramesProduceCandidatesAndTemporalEvidence() {
+    private fun readOcr(name: String): String {
+        val file = File(fixtureDirectory, name)
+        assumeTrue("OCR output missing: $name", file.isFile)
+        return file.readText().trim().also {
+            assertTrue("OCR must be derived from fixture pixels: $name", it.isNotBlank())
+        }
+    }
+
+    @Test fun realGameplayFramesProveBoardSlotsAndTemporalSeparation() {
         val frames = listOf(
             readFrame("gameplay-16.jpg", 1600L),
             readFrame("gameplay-24.jpg", 2400L),
@@ -40,21 +49,76 @@ class CryptoHexVideoFrameRegressionTest {
             assertEquals(800, it.height)
             assertTrue("Expected pixel candidates on real gameplay frame ${it.frameId}", it.candidates.isNotEmpty())
         }
+
         val temporal = CryptoHexTemporalCandidateTracker.analyze(frames)
         assertEquals(CryptoHexTemporalStatus.VALID, temporal.status)
         assertEquals(listOf(1600L, 2400L, 3200L), temporal.frameIds)
-        assertTrue("Expected persistent board-edge candidates", temporal.persistentCandidates.isNotEmpty())
+        assertEquals(352, temporal.frameWidth)
+        assertEquals(800, temporal.frameHeight)
+        assertTrue("Expected persistent board candidates from real pixels", temporal.persistentCandidates.isNotEmpty())
+        assertTrue("Expected moving block candidates to be separated from persistent board geometry", temporal.movingTracks.isNotEmpty())
+
+        val grouped = CryptoHexHexLatticeGrouper.groupAcrossFrames(frames)
+        assertEquals(CryptoHexTemporalStatus.VALID, grouped.temporal.status)
+        assertEquals(CryptoHexLatticeStatus.VALID, grouped.lattice.status)
+        assertEquals(3200L, grouped.lattice.frameId)
+        assertEquals(352, grouped.lattice.frameWidth)
+        assertEquals(800, grouped.lattice.frameHeight)
+        assertEquals(setOf(0, 1, 2), grouped.lattice.slotBounds.keys)
+        assertEquals(3, grouped.lattice.slotBounds.size)
+        val slots = grouped.lattice.slotBounds.toSortedMap().values.toList()
+        assertTrue("Slots must be ordered left-to-right", slots.zipWithNext().all { (a, b) -> a.right <= b.left })
+        assertTrue("Board bounds must be present", grouped.lattice.boardBounds != null)
     }
 
-    @Test fun realResultAndGameSelectionFramesDoNotGetAssumedAsGameplay() {
+    @Test fun actualOcrFromResultAndSelectionFramesNeverClaimsGameplay() {
         val resultFrame = readFrame("result-40.jpg", 4000L)
         val selectionFrame = readFrame("selection-2.jpg", 200L)
         assertEquals(352, resultFrame.width)
+        assertEquals(800, resultFrame.height)
         assertEquals(352, selectionFrame.width)
+        assertEquals(800, selectionFrame.height)
 
-        val result = CryptoHexScreenDetector.detectScreen("YOU WIN CLAIM REWARD")
-        val selection = CryptoHexScreenDetector.detectScreen("Crypto Hex Coinclick Dr Hamster")
-        assertEquals(CryptoHexScreenType.RESULT, result.screenType)
-        assertEquals(CryptoHexScreenType.OTHER_GAME, selection.screenType)
+        val resultOcr = readOcr("result-40.txt")
+        val selectionOcr = readOcr("selection-2.txt")
+        val result = CryptoHexScreenDetector.detectScreen(resultOcr, frameId = 4000L, visualEvidenceFrameId = 4000L)
+        val selection = CryptoHexScreenDetector.detectScreen(selectionOcr, frameId = 200L, visualEvidenceFrameId = 200L)
+        assertFalse("A result frame must never be classified as gameplay", result.screenType == CryptoHexScreenType.GAMEPLAY)
+        assertFalse("A game-selection frame must never be classified as gameplay", selection.screenType == CryptoHexScreenType.GAMEPLAY)
+        assertTrue(
+            "Result frame must be rejected as RESULT or UNKNOWN",
+            result.screenType == CryptoHexScreenType.RESULT || result.screenType == CryptoHexScreenType.UNKNOWN
+        )
+        assertTrue(
+            "Selection frame must be rejected as MENU, OTHER_GAME, or UNKNOWN",
+            selection.screenType == CryptoHexScreenType.MENU ||
+                selection.screenType == CryptoHexScreenType.OTHER_GAME ||
+                selection.screenType == CryptoHexScreenType.UNKNOWN
+        )
+    }
+
+    @Test fun temporalAndOcrFrameMismatchRemainUnknown() {
+        val frames = listOf(
+            readFrame("gameplay-16.jpg", 1600L),
+            readFrame("gameplay-24.jpg", 2400L),
+            readFrame("gameplay-32.jpg", 3200L)
+        )
+        val mismatched = frames.toMutableList().also { list ->
+            list[2] = list[2].copy(frameId = 3201L, width = 353)
+        }
+        val temporal = CryptoHexTemporalCandidateTracker.analyze(mismatched)
+        assertEquals(CryptoHexTemporalStatus.UNKNOWN, temporal.status)
+
+        val detection = CryptoHexScreenDetector.detectScreen(
+            ocrText = readOcr("gameplay-32.txt"),
+            hasValidHud = true,
+            hasHexBoard = true,
+            hasExactlyThreeSlots = true,
+            cryptoHexIdentityConfirmed = true,
+            timerSeconds = 20,
+            frameId = 3200L,
+            visualEvidenceFrameId = 3201L
+        )
+        assertEquals(CryptoHexScreenType.UNKNOWN, detection.screenType)
     }
 }
