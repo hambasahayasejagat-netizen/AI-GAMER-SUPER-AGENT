@@ -47,6 +47,34 @@ object CryptoHexHexLatticeGrouper {
             )
             return CryptoHexTemporalLatticeResult(temporal, unknown)
         }
+        fun temporalUnknown(reason: String) = CryptoHexTemporalLatticeResult(
+            temporal,
+            CryptoHexLatticeResult(
+                CryptoHexLatticeStatus.UNKNOWN, latest.frameId, latest.width, latest.height,
+                latest.boardSurfaceBounds, emptyList(), emptyMap(), reason
+            )
+        )
+        if (scans.any { it.candidateLimitReached }) {
+            return temporalUnknown("Batas kandidat tercapai pada salah satu frame temporal; bukti tidak lengkap.")
+        }
+        val surfaces = scans.map { it.boardSurfaceBounds }
+        if (surfaces.any { it != null } && surfaces.any { it == null }) {
+            return temporalUnknown("Bukti permukaan papan tidak tersedia secara konsisten pada semua frame.")
+        }
+        val knownSurfaces = surfaces.filterNotNull()
+        if (knownSurfaces.isNotEmpty()) {
+            val reference = latest.boardSurfaceBounds
+                ?: return temporalUnknown("Permukaan papan frame terbaru tidak terdeteksi.")
+            val toleranceX = max(8f, latest.width * 0.04f)
+            val toleranceY = max(8f, latest.height * 0.04f)
+            if (knownSurfaces.any {
+                    abs(it.left - reference.left) > toleranceX ||
+                        abs(it.right - reference.right) > toleranceX ||
+                        abs(it.top - reference.top) > toleranceY ||
+                        abs(it.bottom - reference.bottom) > toleranceY
+                }
+            ) return temporalUnknown("Batas permukaan papan berubah terlalu jauh antar-frame.")
+        }
         val selected = mutableListOf<CryptoHexEdgeCandidate>()
         temporal.persistentCandidates.forEach { stable ->
             val match = latest.candidates
