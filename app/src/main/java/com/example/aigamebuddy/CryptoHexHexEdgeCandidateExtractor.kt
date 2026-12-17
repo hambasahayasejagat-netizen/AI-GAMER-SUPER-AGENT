@@ -34,7 +34,7 @@ data class CryptoHexEdgeScan(
 object CryptoHexHexEdgeCandidateExtractor {
     private const val EDGE_THRESHOLD = 52f
     private const val MIN_EDGE_SUPPORT = 0.58f
-    private const val MAX_CANDIDATES = 512
+    private const val MAX_CANDIDATES = 2048
     private const val CONSOLIDATION_CELL = 8
 
     fun extract(
@@ -123,7 +123,7 @@ object CryptoHexHexEdgeCandidateExtractor {
             rx += radiusStep
         }
 
-        // Collapse overlapping scale/center hypotheses before the 512-item
+        // Collapse overlapping scale/center hypotheses before the 2048-item
         // budget. Keep the strongest representative; do not lower edge support.
         val ordered = raw.sortedByDescending { it.edgeSupport }
         val consolidated = ArrayList<CryptoHexEdgeCandidate>()
