@@ -141,6 +141,8 @@ class ScreenCaptureService : Service() {
         val metrics = resources.displayMetrics
         val width = (metrics.widthPixels / 2).coerceAtLeast(360)
         val height = (metrics.heightPixels / 2).coerceAtLeast(640)
+        // Restore only a previously validated calibration matching this exact capture size.
+        frameRegions.set(CryptoHexCalibrationStore.load(applicationContext, width, height))
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val activeProjection = manager.getMediaProjection(resultCode, resultData)
         projection = activeProjection
