@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
+          sudo apt-get install -y -qq ffmpeg tesseract-ocr
           mkdir -p app/src/test/resources/cryptohex-video-fixtures
           curl --fail --location --silent --show-error \
             "https://github.com/user-attachments/assets/fbc3751d-96fa-44a2-91a1-f0d790316e9e" \
@@ -58,6 +58,12 @@ jobs:
             echo "Fixture ready: $(basename "$frame") ($dimensions)"
           done
           test "$(find app/src/test/resources/cryptohex-video-fixtures -maxdepth 1 -type f -name '*.jpg' | wc -l)" -eq 5
+          for frame in result-40 selection-2 gameplay-32; do
+            tesseract "app/src/test/resources/cryptohex-video-fixtures/${frame}.jpg" \
+              "app/src/test/resources/cryptohex-video-fixtures/${frame}" --psm 6 2>/dev/null
+            test -s "app/src/test/resources/cryptohex-video-fixtures/${frame}.txt"
+            echo "Pixel OCR ready: ${frame}.txt"
+          done
 
       - name: Run frame geometry and crop unit tests
         run: gradle --no-daemon --no-parallel :app:testDebugUnitTest
