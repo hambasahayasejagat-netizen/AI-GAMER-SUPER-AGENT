@@ -153,7 +153,18 @@ object CryptoHexHexLatticeGrouper {
         val boardMeanRadius = board.map { it.radiusX }.average().toFloat()
         val remaining = candidates.filterNot { candidate -> board.any { it === candidate } }
             .filter { it.centerY - it.radiusY >= boardBounds.bottom - boardMeanRadius * 0.25f }
-        if (remaining.size < 3) return unknown("Kandidat alas tiga slot di bawah papan belum lengkap.")
+        if (remaining.size < 3) {
+            val bottomSummary = remaining.sortedBy { it.centerX }.take(24).joinToString(";") {
+                "(${it.centerX},${it.centerY},rx=${it.radiusX},ry=${it.radiusY},edge=${"%.2f".format(java.util.Locale.US, it.edgeSupport)})"
+            }
+            return unknown(
+                "Kandidat alas tiga slot di bawah papan belum lengkap. " +
+                    "frame=${scan.frameId} ${scan.width}x${scan.height}; " +
+                    "input=${scan.candidates.size}; valid=${candidates.size}; " +
+                    "boardCells=${board.size}; boardBounds=(${boardBounds.left},${boardBounds.top},${boardBounds.right},${boardBounds.bottom}); " +
+                    "remainingBelowBoard=${remaining.size}; bottomCandidates=[$bottomSummary]"
+            )
+        }
 
         val slotRadius = remaining.map { it.radiusX }.sorted()[remaining.size / 2]
         val sizeCompatible = remaining.filter {
