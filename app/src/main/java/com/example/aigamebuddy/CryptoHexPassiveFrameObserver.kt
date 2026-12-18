@@ -2,6 +2,7 @@ package com.example.aigamebuddy
 
 import android.graphics.Bitmap
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicLong
 
 /** Public passive result intentionally contains no coordinates or bounds. */
 data class CryptoHexPassiveObservationSnapshot(
@@ -20,9 +21,20 @@ class CryptoHexPassiveFrameObserver {
         private const val MAX_FRAME_PIXELS = 4_194_304L
     }
     private val scans = ArrayDeque<CryptoHexEdgeScan>()
+    private val resetEpoch = AtomicLong(0L)
+    private var observedEpoch = 0L
+
+    private fun applyPendingReset() {
+        val currentEpoch = resetEpoch.get()
+        if (currentEpoch != observedEpoch) {
+            scans.clear()
+            observedEpoch = currentEpoch
+        }
+    }
 
     @Synchronized
     fun observe(frameId: Long, bitmap: Bitmap): CryptoHexPassiveObservationSnapshot {
+        applyPendingReset()
         if (bitmap.isRecycled || bitmap.width < 48 || bitmap.height < 48 || frameId <= 0L) {
             reset()
             return unknown(frameId, 0, 0, "Frame pasif tidak valid atau sudah dilepas.")
@@ -48,6 +60,7 @@ class CryptoHexPassiveFrameObserver {
 
     @Synchronized
     fun observePixels(frameId: Long, width: Int, height: Int, argb: IntArray): CryptoHexPassiveObservationSnapshot {
+        applyPendingReset()
         val pixelCount = width.toLong() * height.toLong()
         if (frameId <= 0L || width < 48 || height < 48 || pixelCount > MAX_FRAME_PIXELS ||
             pixelCount != argb.size.toLong()
@@ -89,6 +102,15 @@ class CryptoHexPassiveFrameObserver {
             frameId, width, height, CryptoHexLatticeStatus.UNKNOWN, 0, reason
         )
 
-    @Synchronized fun reset() { scans.clear() }
-    @Synchronized fun bufferedFrameCount(): Int = scans.size
+    /**
+     * Emergency reset is deliberately lock-free: STOP must never wait behind
+     * an expensive synchronized frame extraction. The next observer call
+     * applies the epoch and clears the temporal window on its own worker.
+     */
+    fun reset() { resetEpoch.incrementAndGet() }
+
+    @Synchronized fun bufferedFrameCount(): Int {
+        applyPendingReset()
+        return scans.size
+    }
 }
