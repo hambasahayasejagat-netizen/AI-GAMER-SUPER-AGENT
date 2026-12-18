@@ -106,7 +106,7 @@ class ScreenCaptureService : Service() {
     private val ocrCycleGuard = CryptoHexOcrCycleGuard()
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
-    private var lastPassiveAnalysisAtMs = 0L
+    private val passiveFramePolicy = CryptoHexCaptureFramePolicy(PASSIVE_ANALYSIS_INTERVAL_MS, MAX_CAPTURE_FRAME_PIXELS)
     // Reused only by the serialized capture worker; never handed to async OCR/UI.
     private var captureBitmap: Bitmap? = null
     private val passiveObserver = CryptoHexPassiveFrameObserver()
@@ -209,15 +209,14 @@ class ScreenCaptureService : Service() {
                 // The finally block still closes every skipped Image object.
                 val now = SystemClock.elapsedRealtime()
                 val frameId = latestFrameId.incrementAndGet()
-                if (passiveMode && now - lastPassiveAnalysisAtMs < PASSIVE_ANALYSIS_INTERVAL_MS) {
+                if (passiveMode && !passiveFramePolicy.shouldAnalyze(now)) {
                     return@setOnImageAvailableListener
                 }
-                if (passiveMode) lastPassiveAnalysisAtMs = now
 
                 val plane = image.planes[0]
                 val pixelStride = plane.pixelStride
                 val paddedWidth = (plane.rowStride / pixelStride).coerceAtLeast(width)
-                if (paddedWidth.toLong() * height.toLong() > MAX_CAPTURE_FRAME_PIXELS) {
+                if (!passiveFramePolicy.isWithinPixelBudget(paddedWidth, height)) {
                     latestPassiveObservation.set(
                         passiveObserver.observePixels(frameId, width, height, IntArray(0))
                     )
