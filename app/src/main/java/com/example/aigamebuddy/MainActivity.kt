@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(Unit) {
                     while (true) {
-                        delay(750)
+                        delay(1500)
                         refresh++
                     }
                 }
@@ -189,16 +189,16 @@ class MainActivity : ComponentActivity() {
                                     appendLine("AI GAMER AGENT - LAPORAN DIAGNOSTIK")
                                     appendLine("Waktu: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())}")
                                     appendLine("Pengamatan layar berjalan: ${ScreenCaptureService.isRunning()}")
-                                    appendLine("Frame tersedia: ${frame != null}")
+                                    appendLine("Frame tersedia: ${ScreenCaptureService.hasLatestFrameData()}")
                                     appendLine("Frame ID tangkapan terbaru: ${ScreenCaptureService.getLatestFrameId()}")
                                     appendLine("Kalibrasi sementara aktif: ${ScreenCaptureService.hasCryptoHexFrameRegions()}")
                                     val calibrationDiagnostic = CalibrationRuntimeDiagnostics.snapshot()
                                     appendLine("Status draft kalibrasi: ${calibrationDiagnostic.draftStatus}")
                                     appendLine("Alasan / detail kalibrasi: ${calibrationDiagnostic.reason}")
                                     appendLine("Region diterapkan ke layanan: ${calibrationDiagnostic.serviceApplied}")
-                                    appendLine("Ukuran frame terakhir (Base64 chars): ${frame?.length ?: 0}")
+                                    appendLine("Ukuran frame terakhir (Base64 chars): ${frame?.length ?: 0}" + if (ScreenCaptureService.isPassiveObservationMode()) " (ekspor gambar dinonaktifkan pada mode pasif)" else "")
                                     val ocr = ScreenCaptureService.getLatestOcrSnapshot()
-                                    appendLine("OCR offline tersedia: ${ocr != null}")
+                                    appendLine("OCR offline tersedia: " + if (ScreenCaptureService.isPassiveObservationMode()) "DINONAKTIFKAN PADA MODE PASIF" else (ocr != null).toString())
                                     appendLine("Status OCR: ${ocr?.status ?: "BELUM ADA SNAPSHOT"}")
                                     appendLine("Frame ID OCR: ${ocr?.frameId ?: "?"}")
                                     appendLine("Selisih frame tangkapan/OCR: ${ocr?.let { (ScreenCaptureService.getLatestFrameId() - it.frameId).coerceAtLeast(0L) } ?: "?"}")

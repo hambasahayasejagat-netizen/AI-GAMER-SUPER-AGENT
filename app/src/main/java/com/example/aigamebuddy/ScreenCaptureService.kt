@@ -18,19 +18,24 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
 import androidx.core.app.ServiceCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class ScreenCaptureService : Service() {
     companion object {
@@ -40,9 +45,12 @@ class ScreenCaptureService : Service() {
         const val EXTRA_PASSIVE_OBSERVATION = "extra_passive_observation"
         private const val CHANNEL_ID = "screen_capture_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val TAG = "AIGameCapture"
         private const val OCR_INTERVAL_MS = 1_500L
         private const val PREVIEW_FRAME_INTERVAL_MS = 750L
-        private const val MAX_PASSIVE_FRAME_PIXELS = 4_194_304L
+        // Passive geometry extraction is CPU-heavy; cap it to one sampled frame per second.
+        private const val PASSIVE_ANALYSIS_INTERVAL_MS = 1_000L
+        private const val MAX_CAPTURE_FRAME_PIXELS = 4_194_304L
         private val previewFrameLock = Any()
         private var latestPreviewFrame: Bitmap? = null
         private val latestFrame = AtomicReference<String?>(null)
@@ -50,9 +58,15 @@ class ScreenCaptureService : Service() {
         private val latestPassiveObservation = AtomicReference<CryptoHexPassiveObservationSnapshot?>(null)
         private val latestFrameId = AtomicLong(0L)
         private val frameRegions = AtomicReference<CryptoHexFrameRegions?>(null)
+        private val captureDiagnostics = CryptoHexCaptureDiagnostics()
         private val running = AtomicBoolean(false)
         @Volatile private var passiveMode = false
         fun getLatestFrameBase64(): String? = latestFrame.get()
+        fun hasLatestFrameData(): Boolean = if (passiveMode) {
+            latestPassiveObservation.get()?.frameId?.let { it > 0L } == true
+        } else {
+            latestFrame.get() != null
+        }
         /**
          * Returns an owned copy. Callers may crop/recycle it without racing the
          * capture worker, which retains and replaces its own immutable snapshot.
@@ -66,6 +80,7 @@ class ScreenCaptureService : Service() {
             }
         }
         fun getLatestOcrSnapshot(): CryptoHexOcrSnapshot? = latestOcr.get()
+        internal fun getCaptureDiagnosticsSnapshot(): CryptoHexCaptureDiagnostics.Snapshot = captureDiagnostics.snapshot()
         fun getLatestPassiveObservation(): CryptoHexPassiveObservationSnapshot? = latestPassiveObservation.get()
         fun isPassiveObservationMode(): Boolean = passiveMode
         fun getLatestFrameId(): Long = latestFrameId.get()
@@ -88,11 +103,21 @@ class ScreenCaptureService : Service() {
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private var textRecognizer: TextRecognizer? = null
+    @Volatile private var ocrExecutor: ExecutorService? = null
     private val ocrInFlight = AtomicBoolean(false)
+    private val captureCancelled = AtomicBoolean(true)
+    private val ocrGeneration = AtomicLong(0L)
     private val ocrCycleGuard = CryptoHexOcrCycleGuard()
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
+    private val passiveFramePolicy = CryptoHexCaptureFramePolicy(PASSIVE_ANALYSIS_INTERVAL_MS, MAX_CAPTURE_FRAME_PIXELS)
+    // Each capture session owns a distinct worker-only bitmap slot.
+    private class CaptureBitmapSlot(var bitmap: Bitmap? = null)
+    private var captureBitmapSlot: CaptureBitmapSlot? = null
     private val passiveObserver = CryptoHexPassiveFrameObserver()
+    private var captureResources = CaptureResourceRegistry { name, error ->
+        Log.w(TAG, "Capture resource release failed: $name", error)
+    }
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -154,11 +179,17 @@ class ScreenCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         releaseCapture(removeNotification = false)
+        captureResources = CaptureResourceRegistry { name, error ->
+            Log.w(TAG, "Capture resource release failed: $name", error)
+        }
+        captureDiagnostics.reset()
+        passiveFramePolicy.reset()
+        captureCancelled.set(false)
         val metrics = resources.displayMetrics
         val width = (metrics.widthPixels / 2).coerceAtLeast(360)
         val height = (metrics.heightPixels / 2).coerceAtLeast(640)
-        // Reject impossible passive capture sizes before ImageReader allocates its buffers.
-        if (passiveMode && width.toLong() * height.toLong() > MAX_PASSIVE_FRAME_PIXELS) {
+        // Enforce the pixel budget for every capture mode before ImageReader allocates buffers.
+        if (width.toLong() * height.toLong() > MAX_CAPTURE_FRAME_PIXELS) {
             passiveObserver.reset()
             releaseCapture()
             stopSelf()
@@ -172,44 +203,92 @@ class ScreenCaptureService : Service() {
         activeProjection.registerCallback(projectionCallback, Handler(mainLooper))
 
         textRecognizer = if (passiveMode) null else TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        ocrExecutor = if (passiveMode) null else Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "AIGameOcrWorker").apply { priority = Thread.NORM_PRIORITY }
+        }
 
-        val thread = HandlerThread("AIGameFrameReader").apply { start() }
+        val captureSlot = CaptureBitmapSlot()
+        val thread = HandlerThread("AIGameFrameReader", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
+        val handler = Handler(thread.looper)
         workerThread = thread
-        workerHandler = Handler(thread.looper)
+        workerHandler = handler
+        captureBitmapSlot = captureSlot
+        captureResources.register("capture-worker") {
+            handler.post {
+                captureSlot.bitmap?.let { if (!it.isRecycled) it.recycle() }
+                captureSlot.bitmap = null
+            }
+            thread.quitSafely()
+            if (workerThread === thread) workerThread = null
+            if (workerHandler === handler) workerHandler = null
+            if (captureBitmapSlot === captureSlot) captureBitmapSlot = null
+        }
 
         val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader = reader
+        captureResources.register("image-reader") {
+            reader.setOnImageAvailableListener(null, null)
+            reader.close()
+            if (imageReader === reader) imageReader = null
+        }
         reader.setOnImageAvailableListener({ source ->
+            if (captureCancelled.get()) return@setOnImageAvailableListener
             val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+            var pendingCrop: Bitmap? = null
             try {
+                if (passiveMode) captureDiagnostics.onFrameAcquired()
+                if (captureCancelled.get()) return@setOnImageAvailableListener
+                // Count source frames, but cap expensive passive geometry analysis.
+                // The finally block still closes every skipped Image object.
+                val now = SystemClock.elapsedRealtime()
+                val frameId = latestFrameId.incrementAndGet()
+                if (passiveMode && !passiveFramePolicy.shouldAnalyze(now)) {
+                    captureDiagnostics.onFrameDropped()
+                    return@setOnImageAvailableListener
+                }
+
                 val plane = image.planes[0]
                 val pixelStride = plane.pixelStride
                 val paddedWidth = (plane.rowStride / pixelStride).coerceAtLeast(width)
-                if (passiveMode && paddedWidth.toLong() * height.toLong() > MAX_PASSIVE_FRAME_PIXELS) {
-                    val rejectedFrameId = latestFrameId.incrementAndGet()
+                if (!passiveFramePolicy.isWithinPixelBudget(paddedWidth, height)) {
+                    if (passiveMode) captureDiagnostics.onFrameDropped()
                     latestPassiveObservation.set(
-                        passiveObserver.observePixels(rejectedFrameId, width, height, IntArray(0))
+                        passiveObserver.observePixels(frameId, width, height, IntArray(0))
                     )
                     return@setOnImageAvailableListener
                 }
-                val bitmap = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
+                val bitmap = captureSlot.bitmap?.takeIf {
+                    !it.isRecycled && it.width == paddedWidth && it.height == height
+                } ?: run {
+                    captureSlot.bitmap?.let { if (!it.isRecycled) it.recycle() }
+                    Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888).also {
+                        captureSlot.bitmap = it
+                    }
+                }
                 bitmap.copyPixelsFromBuffer(plane.buffer)
                 val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
-                bitmap.recycle()
+                pendingCrop = cropped
 
-                val now = SystemClock.elapsedRealtime()
-                val frameId = latestFrameId.incrementAndGet()
                 if (passiveMode) {
+                    val analysisStartedAt = SystemClock.elapsedRealtime()
                     latestPassiveObservation.set(passiveObserver.observe(frameId, cropped))
+                    val runtime = Runtime.getRuntime()
+                    captureDiagnostics.onFrameAnalyzed(
+                        SystemClock.elapsedRealtime() - analysisStartedAt,
+                        runtime.totalMemory() - runtime.freeMemory(),
+                        runtime.totalMemory()
+                    )
                     cropped.recycle()
+                    pendingCrop = null
                 } else {
+                    val frameBitmap = cropped
                     val jpeg = ByteArrayOutputStream().use { output ->
-                        cropped.compress(Bitmap.CompressFormat.JPEG, 55, output)
+                        frameBitmap.compress(Bitmap.CompressFormat.JPEG, 55, output)
                         output.toByteArray()
                     }
                     latestFrame.set(Base64.encodeToString(jpeg, Base64.NO_WRAP))
                     if (now - lastPreviewFrameAtMs >= PREVIEW_FRAME_INTERVAL_MS) {
-                        val snapshot = cropped.copy(Bitmap.Config.ARGB_8888, false)
+                        val snapshot = frameBitmap.copy(Bitmap.Config.ARGB_8888, false)
                         if (snapshot != null) {
                             synchronized(previewFrameLock) {
                                 val previous = latestPreviewFrame
@@ -220,92 +299,187 @@ class ScreenCaptureService : Service() {
                         }
                     }
                     val recognizer = textRecognizer
-                val regions = frameRegions.get()
-                val regionsValid = regions?.isValidFor(cropped.width, cropped.height) == true
-                if (recognizer != null && regions != null &&
-                    regionsValid &&
-                    now - lastOcrAtMs >= OCR_INTERVAL_MS &&
-                    ocrInFlight.compareAndSet(false, true)
-                ) {
-                    lastOcrAtMs = now
-                    val request = ocrCycleGuard.begin(frameId)
-                    latestOcr.set(CryptoHexOcrParser.processing(frameId, request.requestId, now))
-                    val scoreCrop = regions.scoreCrop(cropped)
-                    val timerCrop = regions.timerCrop(cropped)
-                    if (scoreCrop == null || timerCrop == null) {
-                        scoreCrop?.recycle()
-                        timerCrop?.recycle()
-                        cropped.recycle()
-                        if (ocrCycleGuard.finish(request)) {
-                            latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now, IllegalStateException("HUD crop unavailable")))
-                            ocrInFlight.set(false)
-                        }
+                    val regions = frameRegions.get()
+                    val regionsValid = regions?.isValidFor(frameBitmap.width, frameBitmap.height) == true
+                    if (recognizer != null && regions != null && regionsValid &&
+                        now - lastOcrAtMs >= OCR_INTERVAL_MS &&
+                        ocrInFlight.compareAndSet(false, true)
+                    ) {
+                        lastOcrAtMs = now
+                        enqueueOcrFrame(frameBitmap, frameId, now, regions, recognizer)
+                        pendingCrop = null
                     } else {
-                        try {
-                            val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop, 0))
-                            val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop, 0))
-                            Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener {
-                                try {
-                                    if (ocrCycleGuard.isCurrent(request) && frameRegions.get() === regions) {
-                                        try {
-                                            if (scoreTask.isSuccessful && timerTask.isSuccessful) {
-                                                val hudText = "Score ${scoreTask.result.text} Timer ${timerTask.result.text}"
-                                                val status = if (hudText.isBlank() || scoreTask.result.text.isBlank() || timerTask.result.text.isBlank())
-                                                    CryptoHexOcrStatus.EMPTY else CryptoHexOcrStatus.SUCCESS
-                                                latestOcr.set(
-                                                    CryptoHexOcrParser.parse(
-                                                        hudText,
-                                                        capturedAtMs = now,
-                                                        gameHudValidated = true,
-                                                        frameId = frameId,
-                                                        requestId = request.requestId,
-                                                        status = status
-                                                    )
-                                                )
-                                            } else {
-                                                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now,
-                                                    IllegalStateException("ML Kit OCR task failed")))
-                                            }
-                                        } catch (error: Exception) {
-                                            latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now, error))
-                                        }
-                                    }
-                                } finally {
-                                    if (!scoreCrop.isRecycled) scoreCrop.recycle()
-                                    if (!timerCrop.isRecycled) timerCrop.recycle()
-                                    if (!cropped.isRecycled) cropped.recycle()
-                                    if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
-                                }
-                            }
-                        } catch (error: Exception) {
-                            if (!scoreCrop.isRecycled) scoreCrop.recycle()
-                            if (!timerCrop.isRecycled) timerCrop.recycle()
-                            if (!cropped.isRecycled) cropped.recycle()
-                            if (ocrCycleGuard.finish(request)) {
-                                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now, error))
-                                ocrInFlight.set(false)
-                            }
-                        }
-                    }
-                } else {
-                    // Without an explicit device calibration, never OCR the full screen.
-                    cropped.recycle()
-                    if (!regionsValid) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
+                        // Without an explicit device calibration, never OCR the full screen.
+                        frameBitmap.recycle()
+                        pendingCrop = null
+                        if (!regionsValid) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
                     }
                 }
             } catch (_: Exception) {
+                if (passiveMode) captureDiagnostics.onFrameDropped()
+                pendingCrop?.let { if (!it.isRecycled) it.recycle() }
                 // Lewati frame yang gagal diproses.
             } finally {
                 image.close()
             }
-        }, workerHandler)
+        }, handler)
 
-        virtualDisplay = activeProjection.createVirtualDisplay(
+        val display = activeProjection.createVirtualDisplay(
             "AIGamerScreen", width, height, metrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface, null, workerHandler
+            reader.surface, null, handler
         )
+        virtualDisplay = display
+        captureResources.register("virtual-display") {
+            display.release()
+            if (virtualDisplay === display) virtualDisplay = null
+        }
         running.set(true)
+    }
+
+
+    /**
+     * Transfers ownership of the frame bitmap to the OCR dispatcher. The bitmap
+     * and both crops remain alive until ML Kit's asynchronous tasks complete.
+     * STOP invalidates publication through the generation token, but never
+     * recycles memory still potentially read by ML Kit.
+     */
+    private fun enqueueOcrFrame(
+        cropped: Bitmap,
+        frameId: Long,
+        capturedAtMs: Long,
+        regions: CryptoHexFrameRegions,
+        recognizer: TextRecognizer
+    ) {
+        val request = ocrCycleGuard.begin(frameId)
+        val requestGeneration = ocrGeneration.get()
+        latestOcr.set(CryptoHexOcrParser.processing(frameId, request.requestId, capturedAtMs))
+        val executor = ocrExecutor
+        if (executor == null || captureCancelled.get()) {
+            if (!cropped.isRecycled) cropped.recycle()
+            ocrCycleGuard.finish(request)
+            ocrInFlight.set(false)
+            return
+        }
+        try {
+            executor.execute {
+                var scoreCrop: Bitmap? = null
+                var timerCrop: Bitmap? = null
+                val resourceLease = OcrResourceLease {
+                    scoreCrop?.let { if (!it.isRecycled) it.recycle() }
+                    timerCrop?.let { if (!it.isRecycled) it.recycle() }
+                    if (!cropped.isRecycled) cropped.recycle()
+                    finishOcrRequest(request, requestGeneration, recognizer, executor)
+                }
+                fun observeTaskCompletion(task: Task<*>) {
+                    try {
+                        task.addOnCompleteListener(executor) { resourceLease.taskFinished() }
+                    } catch (_: Exception) {
+                        // Fallback listener avoids leaking the lease if executor listener registration fails.
+                        task.addOnCompleteListener { resourceLease.taskFinished() }
+                    }
+                }
+                try {
+                    if (captureCancelled.get() || ocrGeneration.get() != requestGeneration) {
+                        resourceLease.closeWhenIdle()
+                        return@execute
+                    }
+                    scoreCrop = regions.scoreCrop(cropped)
+                    timerCrop = regions.timerCrop(cropped)
+                    if (scoreCrop == null || timerCrop == null) {
+                        val failure = IllegalStateException("HUD crop unavailable")
+                        if (ocrCycleGuard.isCurrent(request)) {
+                            latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, failure))
+                        }
+                        resourceLease.closeWhenIdle()
+                        return@execute
+                    }
+
+                    resourceLease.taskStarted()
+                    val scoreTask = try {
+                        recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
+                    } catch (error: Exception) {
+                        resourceLease.taskFinished()
+                        throw error
+                    }
+                    observeTaskCompletion(scoreTask)
+
+                    resourceLease.taskStarted()
+                    val timerTask = try {
+                        recognizer.process(InputImage.fromBitmap(timerCrop!!, 0))
+                    } catch (error: Exception) {
+                        resourceLease.taskFinished()
+                        throw error
+                    }
+                    observeTaskCompletion(timerTask)
+
+                    Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener(executor) {
+                        try {
+                            if (!captureCancelled.get() &&
+                                ocrGeneration.get() == requestGeneration &&
+                                ocrCycleGuard.isCurrent(request) &&
+                                frameRegions.get() === regions
+                            ) {
+                                if (scoreTask.isSuccessful && timerTask.isSuccessful) {
+                                    val scoreText = scoreTask.result.text
+                                    val timerText = timerTask.result.text
+                                    val hudText = "Score $scoreText Timer $timerText"
+                                    val status = if (hudText.isBlank() || scoreText.isBlank() || timerText.isBlank())
+                                        CryptoHexOcrStatus.EMPTY else CryptoHexOcrStatus.SUCCESS
+                                    latestOcr.set(CryptoHexOcrParser.parse(
+                                        hudText, capturedAtMs = capturedAtMs,
+                                        gameHudValidated = true, frameId = frameId,
+                                        requestId = request.requestId, status = status
+                                    ))
+                                } else {
+                                    latestOcr.set(CryptoHexOcrParser.failed(
+                                        frameId, request.requestId, capturedAtMs,
+                                        IllegalStateException("ML Kit OCR task failed")
+                                    ))
+                                }
+                            }
+                        } catch (error: Exception) {
+                            if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration) {
+                                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
+                            }
+                        } finally {
+                            // Resource lease releases only after both ML Kit completion listeners run.
+                            resourceLease.closeWhenIdle()
+                        }
+                    }
+                } catch (error: Exception) {
+                    if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration) {
+                        latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
+                    }
+                    // If the first OCR task was already submitted, its completion listener
+                    // retains the crops until it is safe to recycle them.
+                    resourceLease.closeWhenIdle()
+                }
+            }
+        } catch (error: Exception) {
+            if (!cropped.isRecycled) cropped.recycle()
+            if (!captureCancelled.get()) {
+                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
+            }
+            if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
+            executor.shutdown()
+        }
+    }
+
+    private fun finishOcrRequest(
+        request: CryptoHexOcrRequest,
+        requestGeneration: Long,
+        recognizer: TextRecognizer,
+        executor: ExecutorService
+    ) {
+        ocrCycleGuard.finish(request)
+        ocrInFlight.set(false)
+        if (captureCancelled.get() || ocrGeneration.get() != requestGeneration) {
+            try { recognizer.close() } catch (_: Exception) { }
+            executor.shutdown()
+            if (textRecognizer === recognizer) textRecognizer = null
+            if (ocrExecutor === executor) ocrExecutor = null
+        }
     }
 
     private fun createNotificationChannel() {
@@ -334,24 +508,31 @@ class ScreenCaptureService : Service() {
         stopProjection: Boolean = true,
         removeNotification: Boolean = true
     ) {
+        // Emergency cancellation is the first operation: callbacks stop accepting work immediately.
+        if (passiveMode) {
+            val stats = captureDiagnostics.snapshot()
+            Log.i(TAG, "passive_capture acquired=${stats.framesAcquired} analyzed=${stats.framesAnalyzed} " +
+                "dropped=${stats.framesDropped} dropRatio=${stats.dropRatio} " +
+                "lastLatencyMs=${stats.lastAnalysisLatencyMs} maxLatencyMs=${stats.maxAnalysisLatencyMs} " +
+                "heapUsedBytes=${stats.sampledHeapUsedBytes} peakHeapUsedBytes=${stats.peakSampledHeapUsedBytes} " +
+                "heapCommittedBytes=${stats.sampledHeapCommittedBytes}")
+        }
+        captureCancelled.set(true)
+        ocrGeneration.incrementAndGet()
         running.set(false)
         latestFrame.set(null)
         latestOcr.set(null)
         latestPassiveObservation.set(null)
         passiveObserver.reset()
         frameRegions.set(null)
-        virtualDisplay?.release()
-        virtualDisplay = null
-        imageReader?.setOnImageAvailableListener(null, null)
-        imageReader?.close()
-        imageReader = null
-        workerThread?.quitSafely()
-        workerThread = null
-        workerHandler = null
-        textRecognizer?.close()
-        textRecognizer = null
+        captureResources.releaseAll()
+        if (!ocrInFlight.get()) {
+            textRecognizer?.close()
+            textRecognizer = null
+            ocrExecutor?.shutdown()
+            ocrExecutor = null
+        }
         ocrCycleGuard.cancelCycle()
-        ocrInFlight.set(false)
         lastOcrAtMs = 0L
         lastPreviewFrameAtMs = 0L
         synchronized(previewFrameLock) {
