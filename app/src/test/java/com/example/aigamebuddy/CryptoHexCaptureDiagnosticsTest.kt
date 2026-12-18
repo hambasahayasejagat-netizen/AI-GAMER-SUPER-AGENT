@@ -73,6 +73,35 @@ class CryptoHexCaptureDiagnosticsTest {
         assertNull(diagnostics.snapshot().graphicsPssKb)
     }
 
+
+    @Test
+    fun recordsLastObservedFrameAndRuntimeSafetyCounters() {
+        val diagnostics = CryptoHexCaptureDiagnostics()
+        diagnostics.onObservedFrame(42L, 360, 800, "portrait")
+        diagnostics.onOcrInvocation()
+        diagnostics.onCallbackSuppressedAfterStop()
+        diagnostics.onPassiveException()
+        diagnostics.onResourceReleaseFailure()
+        val snapshot = diagnostics.snapshot()
+        assertEquals(42L, snapshot.lastFrameId)
+        assertEquals(360, snapshot.lastFrameWidth)
+        assertEquals(800, snapshot.lastFrameHeight)
+        assertEquals("portrait", snapshot.lastFrameOrientation)
+        assertEquals(1L, snapshot.ocrInvocationCount)
+        assertEquals(1L, snapshot.callbacksSuppressedAfterStop)
+        assertEquals(1L, snapshot.passiveExceptionCount)
+        assertEquals(1L, snapshot.resourceReleaseFailureCount)
+    }
+
+    @Test
+    fun metadataOnlySessionCountersRemainZeroByDefault() {
+        val snapshot = CryptoHexCaptureDiagnostics().snapshot()
+        assertEquals(0L, snapshot.ocrInvocationCount)
+        assertEquals(0L, snapshot.callbacksSuppressedAfterStop)
+        assertEquals(0L, snapshot.passiveExceptionCount)
+        assertEquals(0L, snapshot.resourceReleaseFailureCount)
+    }
+
     @Test
     fun tracksPeakHeapSampleAndResetsForNewSession() {
         val diagnostics = CryptoHexCaptureDiagnostics()
