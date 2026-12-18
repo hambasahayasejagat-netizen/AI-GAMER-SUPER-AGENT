@@ -47,6 +47,7 @@ class ScreenCaptureService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "AIGameCapture"
         private const val OCR_INTERVAL_MS = 1_500L
+        private const val PASSIVE_OCR_INTERVAL_MS = 1_500L
         private const val PREVIEW_FRAME_INTERVAL_MS = 750L
         // Passive geometry extraction is CPU-heavy; cap it to one sampled frame per second.
         private const val PASSIVE_ANALYSIS_INTERVAL_MS = 1_000L
@@ -203,8 +204,10 @@ class ScreenCaptureService : Service() {
         projection = activeProjection
         activeProjection.registerCallback(projectionCallback, Handler(mainLooper))
 
-        textRecognizer = if (passiveMode) null else TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        ocrExecutor = if (passiveMode) null else Executors.newSingleThreadExecutor { runnable ->
+        // Passive mode also uses the bundled offline recognizer, but only for the
+        // owner-approved fixed Score/Timer ROIs. No full-frame OCR is permitted.
+        textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        ocrExecutor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "AIGameOcrWorker").apply { priority = Thread.NORM_PRIORITY }
         }
 
@@ -284,8 +287,28 @@ class ScreenCaptureService : Service() {
                     } catch (error: Exception) {
                         Log.w(TAG, "passive_memory_sample_failed", error)
                     }
-                    cropped.recycle()
-                    pendingCrop = null
+                    val recognizer = textRecognizer
+                    if (recognizer != null &&
+                        CryptoHexApprovedHudRoi.isValidFor(cropped.width, cropped.height) &&
+                        now - lastOcrAtMs >= PASSIVE_OCR_INTERVAL_MS &&
+                        ocrInFlight.compareAndSet(false, true)
+                    ) {
+                        lastOcrAtMs = now
+                        enqueueOcrFrame(
+                            cropped, frameId, now, null, recognizer,
+                            approvedPassiveRoi = CryptoHexApprovedHudRoi
+                        )
+                        pendingCrop = null
+                    } else {
+                        // Dimension mismatch is fail-closed: no scaling and no OCR.
+                        if (recognizer != null &&
+                            !CryptoHexApprovedHudRoi.isValidFor(cropped.width, cropped.height)
+                        ) {
+                            latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
+                        }
+                        cropped.recycle()
+                        pendingCrop = null
+                    }
                 } else {
                     val frameBitmap = cropped
                     val jpeg = ByteArrayOutputStream().use { output ->
@@ -357,8 +380,9 @@ class ScreenCaptureService : Service() {
         cropped: Bitmap,
         frameId: Long,
         capturedAtMs: Long,
-        regions: CryptoHexFrameRegions,
-        recognizer: TextRecognizer
+        regions: CryptoHexFrameRegions?,
+        recognizer: TextRecognizer,
+        approvedPassiveRoi: CryptoHexApprovedHudRoi? = null
     ) {
         val request = ocrCycleGuard.begin(frameId)
         val requestGeneration = ocrGeneration.get()
@@ -393,8 +417,25 @@ class ScreenCaptureService : Service() {
                         resourceLease.closeWhenIdle()
                         return@execute
                     }
-                    scoreCrop = regions.scoreCrop(cropped)
-                    timerCrop = regions.timerCrop(cropped)
+                    val roiAllowed = if (approvedPassiveRoi != null) {
+                        passiveMode && approvedPassiveRoi.isValidFor(cropped.width, cropped.height)
+                    } else {
+                        regions != null && !passiveMode && regions.isValidFor(cropped.width, cropped.height)
+                    }
+                    if (!roiAllowed) {
+                        resourceLease.closeWhenIdle()
+                        return@execute
+                    }
+                    scoreCrop = if (approvedPassiveRoi != null) {
+                        approvedPassiveRoi.scoreCrop(cropped)
+                    } else {
+                        regions?.scoreCrop(cropped)
+                    }
+                    timerCrop = if (approvedPassiveRoi != null) {
+                        approvedPassiveRoi.timerCrop(cropped)
+                    } else {
+                        regions?.timerCrop(cropped)
+                    }
                     if (scoreCrop == null || timerCrop == null) {
                         val failure = IllegalStateException("HUD crop unavailable")
                         if (ocrCycleGuard.isCurrent(request)) {
@@ -427,7 +468,14 @@ class ScreenCaptureService : Service() {
                             if (!captureCancelled.get() &&
                                 ocrGeneration.get() == requestGeneration &&
                                 ocrCycleGuard.isCurrent(request) &&
-                                frameRegions.get() === regions
+                                (if (approvedPassiveRoi != null) {
+                                    passiveMode && approvedPassiveRoi.isValidFor(
+                                        CryptoHexApprovedHudRoi.FRAME_WIDTH,
+                                        CryptoHexApprovedHudRoi.FRAME_HEIGHT
+                                    )
+                                } else {
+                                    !passiveMode && frameRegions.get() === regions
+                                })
                             ) {
                                 if (scoreTask.isSuccessful && timerTask.isSuccessful) {
                                     val scoreText = scoreTask.result.text
@@ -448,7 +496,9 @@ class ScreenCaptureService : Service() {
                                 }
                             }
                         } catch (error: Exception) {
-                            if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration) {
+                            if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration &&
+                                ocrCycleGuard.isCurrent(request)
+                            ) {
                                 latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
                             }
                         } finally {
@@ -467,7 +517,9 @@ class ScreenCaptureService : Service() {
             }
         } catch (error: Exception) {
             if (!cropped.isRecycled) cropped.recycle()
-            if (!captureCancelled.get()) {
+            if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration &&
+                ocrCycleGuard.isCurrent(request)
+            ) {
                 latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
             }
             if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
