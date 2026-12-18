@@ -15,7 +15,13 @@ internal class CryptoHexCaptureDiagnostics {
         val totalAnalysisLatencyMs: Long,
         val sampledHeapUsedBytes: Long,
         val peakSampledHeapUsedBytes: Long,
-        val sampledHeapCommittedBytes: Long
+        val sampledHeapCommittedBytes: Long,
+        val nativeHeapAllocatedBytes: Long,
+        val peakNativeHeapAllocatedBytes: Long,
+        val nativeHeapSizeBytes: Long,
+        val nativeHeapFreeBytes: Long,
+        val nativePssKb: Int,
+        val graphicsPssKb: Int?
     )
 
     private var acquired = 0L
@@ -27,6 +33,21 @@ internal class CryptoHexCaptureDiagnostics {
     private var sampledHeap = 0L
     private var peakHeap = 0L
     private var committedHeap = 0L
+    private var nativeHeapAllocated = 0L
+    private var peakNativeHeapAllocated = 0L
+    private var nativeHeapSize = 0L
+    private var nativeHeapFree = 0L
+    private var nativePss = 0
+    private var graphicsPss: Int? = null
+
+    @Synchronized fun onRuntimeMemorySample(sample: CryptoHexRuntimeMemoryDiagnostics.Snapshot) {
+        nativeHeapAllocated = sample.nativeHeapAllocatedBytes
+        peakNativeHeapAllocated = maxOf(peakNativeHeapAllocated, nativeHeapAllocated)
+        nativeHeapSize = sample.nativeHeapSizeBytes
+        nativeHeapFree = sample.nativeHeapFreeBytes
+        nativePss = sample.nativePssKb
+        graphicsPss = sample.graphicsPssKb
+    }
 
     @Synchronized fun onFrameAcquired() { acquired++ }
     @Synchronized fun onFrameDropped() { dropped++ }
@@ -56,7 +77,13 @@ internal class CryptoHexCaptureDiagnostics {
             totalAnalysisLatencyMs = totalLatency,
             sampledHeapUsedBytes = sampledHeap,
             peakSampledHeapUsedBytes = peakHeap,
-            sampledHeapCommittedBytes = committedHeap
+            sampledHeapCommittedBytes = committedHeap,
+            nativeHeapAllocatedBytes = nativeHeapAllocated,
+            peakNativeHeapAllocatedBytes = peakNativeHeapAllocated,
+            nativeHeapSizeBytes = nativeHeapSize,
+            nativeHeapFreeBytes = nativeHeapFree,
+            nativePssKb = nativePss,
+            graphicsPssKb = graphicsPss
         )
     }
 
@@ -70,5 +97,11 @@ internal class CryptoHexCaptureDiagnostics {
         sampledHeap = 0L
         peakHeap = 0L
         committedHeap = 0L
+        nativeHeapAllocated = 0L
+        peakNativeHeapAllocated = 0L
+        nativeHeapSize = 0L
+        nativeHeapFree = 0L
+        nativePss = 0
+        graphicsPss = null
     }
 }
