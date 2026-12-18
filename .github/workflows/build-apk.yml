@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ "main", "develop", "setup/**", "feature/automatic-calibration-foundation", "experiment/**", "hardening/**", "fix/debug-observation-apk-artifact", "fix/passive-capture-anr-hardening" ]
+    branches: [ "main", "develop", "setup/**", "feature/automatic-calibration-foundation", "experiment/**", "hardening/**", "fix/debug-observation-apk-artifact", "fix/passive-capture-anr-hardening", "work/**" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
