@@ -119,3 +119,11 @@ No scaling, resizing, normalization, forced cropping, auto-calibration, inferred
 - No autopilot, gestures, taps, swipes, action decisions, coordinate output, or automatic coordinate persistence.
 - No capture dimension changes in `ScreenCaptureService.kt`.
 - This document is a proposal for owner review only. Execution requires a separate explicit authorization after code/CI review.
+
+
+## 8. Owner review decision
+
+- Owner review of this pre-execution plan: APPROVED.
+- Approval scope: the plan and its safeguards only.
+- Physical-device observation, APK installation, MediaProjection session, and frame collection: NOT YET AUTHORIZED; require a separate explicit execution authorization.
+- All repository, release, signing, and gesture safety locks remain unchanged.
