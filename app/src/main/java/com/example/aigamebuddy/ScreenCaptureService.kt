@@ -32,6 +32,8 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class ScreenCaptureService : Service() {
     companion object {
@@ -96,6 +98,7 @@ class ScreenCaptureService : Service() {
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private var textRecognizer: TextRecognizer? = null
+    @Volatile private var ocrExecutor: ExecutorService? = null
     private val ocrInFlight = AtomicBoolean(false)
     private val captureCancelled = AtomicBoolean(true)
     private val ocrGeneration = AtomicLong(0L)
@@ -186,6 +189,9 @@ class ScreenCaptureService : Service() {
         activeProjection.registerCallback(projectionCallback, Handler(mainLooper))
 
         textRecognizer = if (passiveMode) null else TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        ocrExecutor = if (passiveMode) null else Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "AIGameOcrWorker").apply { priority = Thread.NORM_PRIORITY }
+        }
 
         val thread = HandlerThread("AIGameFrameReader", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
         workerThread = thread
@@ -245,79 +251,18 @@ class ScreenCaptureService : Service() {
                         }
                     }
                     val recognizer = textRecognizer
-                val regions = frameRegions.get()
-                val regionsValid = regions?.isValidFor(cropped.width, cropped.height) == true
-                if (recognizer != null && regions != null &&
-                    regionsValid &&
-                    now - lastOcrAtMs >= OCR_INTERVAL_MS &&
-                    ocrInFlight.compareAndSet(false, true)
-                ) {
-                    lastOcrAtMs = now
-                    val request = ocrCycleGuard.begin(frameId)
-                    val requestGeneration = ocrGeneration.get()
-                    latestOcr.set(CryptoHexOcrParser.processing(frameId, request.requestId, now))
-                    val scoreCrop = regions.scoreCrop(cropped)
-                    val timerCrop = regions.timerCrop(cropped)
-                    if (scoreCrop == null || timerCrop == null) {
-                        scoreCrop?.recycle()
-                        timerCrop?.recycle()
-                        cropped.recycle()
-                        if (ocrCycleGuard.finish(request)) {
-                            latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now, IllegalStateException("HUD crop unavailable")))
-                            ocrInFlight.set(false)
-                        }
+                    val regions = frameRegions.get()
+                    val regionsValid = regions?.isValidFor(cropped.width, cropped.height) == true
+                    if (recognizer != null && regions != null && regionsValid &&
+                        now - lastOcrAtMs >= OCR_INTERVAL_MS &&
+                        ocrInFlight.compareAndSet(false, true)
+                    ) {
+                        lastOcrAtMs = now
+                        enqueueOcrFrame(cropped, frameId, now, regions, recognizer)
                     } else {
-                        try {
-                            val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop, 0))
-                            val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop, 0))
-                            Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener {
-                                try {
-                                    if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration &&
-                                        ocrCycleGuard.isCurrent(request) && frameRegions.get() === regions) {
-                                        try {
-                                            if (scoreTask.isSuccessful && timerTask.isSuccessful) {
-                                                val hudText = "Score ${scoreTask.result.text} Timer ${timerTask.result.text}"
-                                                val status = if (hudText.isBlank() || scoreTask.result.text.isBlank() || timerTask.result.text.isBlank())
-                                                    CryptoHexOcrStatus.EMPTY else CryptoHexOcrStatus.SUCCESS
-                                                latestOcr.set(
-                                                    CryptoHexOcrParser.parse(
-                                                        hudText,
-                                                        capturedAtMs = now,
-                                                        gameHudValidated = true,
-                                                        frameId = frameId,
-                                                        requestId = request.requestId,
-                                                        status = status
-                                                    )
-                                                )
-                                            } else {
-                                                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now,
-                                                    IllegalStateException("ML Kit OCR task failed")))
-                                            }
-                                        } catch (error: Exception) {
-                                            latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now, error))
-                                        }
-                                    }
-                                } finally {
-                                    if (!scoreCrop.isRecycled) scoreCrop.recycle()
-                                    if (!timerCrop.isRecycled) timerCrop.recycle()
-                                    if (!cropped.isRecycled) cropped.recycle()
-                                    if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
-                                }
-                            }
-                        } catch (error: Exception) {
-                            if (!scoreCrop.isRecycled) scoreCrop.recycle()
-                            if (!timerCrop.isRecycled) timerCrop.recycle()
-                            if (!cropped.isRecycled) cropped.recycle()
-                            if (ocrCycleGuard.finish(request)) {
-                                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, now, error))
-                                ocrInFlight.set(false)
-                            }
-                        }
-                    }
-                } else {
-                    // Without an explicit device calibration, never OCR the full screen.
-                    cropped.recycle()
-                    if (!regionsValid) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
+                        // Without an explicit device calibration, never OCR the full screen.
+                        cropped.recycle()
+                        if (!regionsValid) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
                     }
                 }
             } catch (_: Exception) {
@@ -333,6 +278,115 @@ class ScreenCaptureService : Service() {
             reader.surface, null, workerHandler
         )
         running.set(true)
+    }
+
+
+    /**
+     * Transfers ownership of the frame bitmap to the OCR dispatcher. The bitmap
+     * and both crops remain alive until ML Kit's asynchronous tasks complete.
+     * STOP invalidates publication through the generation token, but never
+     * recycles memory still potentially read by ML Kit.
+     */
+    private fun enqueueOcrFrame(
+        cropped: Bitmap,
+        frameId: Long,
+        capturedAtMs: Long,
+        regions: CryptoHexFrameRegions,
+        recognizer: TextRecognizer
+    ) {
+        val request = ocrCycleGuard.begin(frameId)
+        val requestGeneration = ocrGeneration.get()
+        latestOcr.set(CryptoHexOcrParser.processing(frameId, request.requestId, capturedAtMs))
+        val executor = ocrExecutor
+        if (executor == null || captureCancelled.get()) {
+            if (!cropped.isRecycled) cropped.recycle()
+            ocrCycleGuard.finish(request)
+            ocrInFlight.set(false)
+            return
+        }
+        try {
+            executor.execute {
+                var scoreCrop: Bitmap? = null
+                var timerCrop: Bitmap? = null
+                try {
+                    if (captureCancelled.get() || ocrGeneration.get() != requestGeneration) {
+                        if (!cropped.isRecycled) cropped.recycle()
+                        ocrCycleGuard.finish(request)
+                        ocrInFlight.set(false)
+                        return@execute
+                    }
+                    scoreCrop = regions.scoreCrop(cropped)
+                    timerCrop = regions.timerCrop(cropped)
+                    if (scoreCrop == null || timerCrop == null) {
+                        val failure = IllegalStateException("HUD crop unavailable")
+                        if (ocrCycleGuard.isCurrent(request)) {
+                            latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, failure))
+                        }
+                        scoreCrop?.let { if (!it.isRecycled) it.recycle() }
+                        timerCrop?.let { if (!it.isRecycled) it.recycle() }
+                        if (!cropped.isRecycled) cropped.recycle()
+                        if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
+                        if (captureCancelled.get()) ocrExecutor?.shutdown()
+                        return@execute
+                    }
+                    val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
+                    val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop!!, 0))
+                    Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener(executor) {
+                        try {
+                            if (!captureCancelled.get() &&
+                                ocrGeneration.get() == requestGeneration &&
+                                ocrCycleGuard.isCurrent(request) &&
+                                frameRegions.get() === regions
+                            ) {
+                                if (scoreTask.isSuccessful && timerTask.isSuccessful) {
+                                    val scoreText = scoreTask.result.text
+                                    val timerText = timerTask.result.text
+                                    val hudText = "Score $scoreText Timer $timerText"
+                                    val status = if (hudText.isBlank() || scoreText.isBlank() || timerText.isBlank())
+                                        CryptoHexOcrStatus.EMPTY else CryptoHexOcrStatus.SUCCESS
+                                    latestOcr.set(CryptoHexOcrParser.parse(
+                                        hudText, capturedAtMs = capturedAtMs,
+                                        gameHudValidated = true, frameId = frameId,
+                                        requestId = request.requestId, status = status
+                                    ))
+                                } else {
+                                    latestOcr.set(CryptoHexOcrParser.failed(
+                                        frameId, request.requestId, capturedAtMs,
+                                        IllegalStateException("ML Kit OCR task failed")
+                                    ))
+                                }
+                            }
+                        } catch (error: Exception) {
+                            if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration) {
+                                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
+                            }
+                        } finally {
+                            scoreCrop?.let { if (!it.isRecycled) it.recycle() }
+                            timerCrop?.let { if (!it.isRecycled) it.recycle() }
+                            if (!cropped.isRecycled) cropped.recycle()
+                            if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
+                            if (captureCancelled.get()) ocrExecutor?.shutdown()
+                        }
+                    }
+                } catch (error: Exception) {
+                    scoreCrop?.let { if (!it.isRecycled) it.recycle() }
+                    timerCrop?.let { if (!it.isRecycled) it.recycle() }
+                    if (!cropped.isRecycled) cropped.recycle()
+                    if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration) {
+                        latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
+                    }
+                    if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
+                    if (captureCancelled.get()) ocrExecutor?.shutdown()
+                }
+            }
+        } catch (error: Exception) {
+            if (!cropped.isRecycled) cropped.recycle()
+            if (!captureCancelled.get()) {
+                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
+            }
+            if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
+            executor.shutdown()
+        }
     }
 
     private fun createNotificationChannel() {
@@ -383,8 +437,12 @@ class ScreenCaptureService : Service() {
         workerThread?.quitSafely()
         workerThread = null
         workerHandler = null
-        textRecognizer?.close()
-        textRecognizer = null
+        if (!ocrInFlight.get()) {
+            textRecognizer?.close()
+            textRecognizer = null
+            ocrExecutor?.shutdown()
+            ocrExecutor = null
+        }
         ocrCycleGuard.cancelCycle()
         ocrInFlight.set(false)
         lastOcrAtMs = 0L
