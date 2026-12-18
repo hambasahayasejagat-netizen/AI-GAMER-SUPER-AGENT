@@ -119,7 +119,7 @@ object CryptoHexDryRun {
         candidates: List<CryptoHexPlacementCandidate>
     ): CryptoHexDryRunReport {
         val frameMatches = session?.matchesFrame(frameWidth, frameHeight) == true
-        if (!frameMatches || session == null) {
+        if (!frameMatches) {
             return CryptoHexDryRunReport(
                 sessionId = session?.sessionId.orEmpty(),
                 screenLabel = screenLabel,
