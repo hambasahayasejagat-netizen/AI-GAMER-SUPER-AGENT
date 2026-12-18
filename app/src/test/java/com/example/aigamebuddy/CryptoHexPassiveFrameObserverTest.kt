@@ -32,6 +32,38 @@ class CryptoHexPassiveFrameObserverTest {
     }
 
     @Test
+    fun rejectsFrameOnePixelAbovePixelBudgetWithoutBuffering() {
+        val observer = CryptoHexPassiveFrameObserver()
+
+        // 2049 * 2048 = 4,196,352, exactly 2,048 pixels above the 4,194,304 cap.
+        val result = observer.observePixels(1L, 2049, 2048, intArrayOf(0))
+
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.status)
+        assertEquals(0, result.slotCount)
+        assertEquals(0, observer.bufferedFrameCount())
+    }
+
+    @Test
+    fun rejectsNonPositiveAndExtremeDimensionsWithoutOverflow() {
+        val invalidDimensions = listOf(
+            0 to 96,
+            96 to 0,
+            -1 to 96,
+            96 to -1,
+            Int.MAX_VALUE to Int.MAX_VALUE
+        )
+
+        invalidDimensions.forEachIndexed { index, (width, height) ->
+            val observer = CryptoHexPassiveFrameObserver()
+            val result = observer.observePixels(index + 1L, width, height, intArrayOf(0))
+
+            assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.status)
+            assertEquals(0, result.slotCount)
+            assertEquals(0, observer.bufferedFrameCount())
+        }
+    }
+
+    @Test
     fun rejectsOutOfOrderFramesAndResetsTemporalWindow() {
         val observer = CryptoHexPassiveFrameObserver()
         observer.observePixels(10L, 96, 96, blankFrame())
