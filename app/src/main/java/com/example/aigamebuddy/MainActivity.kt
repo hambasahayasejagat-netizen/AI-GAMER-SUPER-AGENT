@@ -39,6 +39,8 @@ class MainActivity : ComponentActivity() {
                     putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                     putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
                     putExtra(ScreenCaptureService.EXTRA_PASSIVE_OBSERVATION, passiveObservationRequested)
+                    // Evidence-only passive capture is metadata-only; OCR must remain disabled.
+                    putExtra(ScreenCaptureService.EXTRA_PASSIVE_OCR_ENABLED, false)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(captureIntent)
                 else startService(captureIntent)
@@ -123,7 +125,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Mulai Observasi Pasif (Baca-Saja)") }
 
-                        Text("Mode pasif tidak memakai kalibrasi tersimpan, OCR, ekspor frame, sentuhan, atau gesture. Nonaktifkan Aksesibilitas AI Gamer di pengaturan Android sebelum mulai.")
+                        Text("Mode pasif metadata-only: OCR, kalibrasi tersimpan, ekspor frame, sentuhan, dan gesture dinonaktifkan. Nonaktifkan Aksesibilitas AI Gamer di pengaturan Android sebelum mulai.")
 
                         OutlinedTextField(
                             value = command,
@@ -198,7 +200,8 @@ class MainActivity : ComponentActivity() {
                                     appendLine("Region diterapkan ke layanan: ${calibrationDiagnostic.serviceApplied}")
                                     appendLine("Ukuran frame terakhir (Base64 chars): ${frame?.length ?: 0}" + if (ScreenCaptureService.isPassiveObservationMode()) " (ekspor gambar dinonaktifkan pada mode pasif)" else "")
                                     val ocr = ScreenCaptureService.getLatestOcrSnapshot()
-                                    appendLine("OCR offline tersedia: " + if (ScreenCaptureService.isPassiveObservationMode()) "DINONAKTIFKAN PADA MODE PASIF" else (ocr != null).toString())
+                                    appendLine("OCR snapshot tersedia: " + (ocr != null).toString())
+                                    appendLine("Catatan: sesi passive metadata-only dikonfigurasi OCR-OFF.")
                                     appendLine("Status OCR: ${ocr?.status ?: "BELUM ADA SNAPSHOT"}")
                                     appendLine("Frame ID OCR: ${ocr?.frameId ?: "?"}")
                                     appendLine("Selisih frame tangkapan/OCR: ${ocr?.let { (ScreenCaptureService.getLatestFrameId() - it.frameId).coerceAtLeast(0L) } ?: "?"}")
