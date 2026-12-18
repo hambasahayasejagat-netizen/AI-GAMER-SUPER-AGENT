@@ -56,6 +56,7 @@ class ScreenCaptureService : Service() {
         private val latestPassiveObservation = AtomicReference<CryptoHexPassiveObservationSnapshot?>(null)
         private val latestFrameId = AtomicLong(0L)
         private val frameRegions = AtomicReference<CryptoHexFrameRegions?>(null)
+        private val captureDiagnostics = CryptoHexCaptureDiagnostics()
         private val running = AtomicBoolean(false)
         @Volatile private var passiveMode = false
         fun getLatestFrameBase64(): String? = latestFrame.get()
@@ -77,6 +78,7 @@ class ScreenCaptureService : Service() {
             }
         }
         fun getLatestOcrSnapshot(): CryptoHexOcrSnapshot? = latestOcr.get()
+        internal fun getCaptureDiagnosticsSnapshot(): CryptoHexCaptureDiagnostics.Snapshot = captureDiagnostics.snapshot()
         fun getLatestPassiveObservation(): CryptoHexPassiveObservationSnapshot? = latestPassiveObservation.get()
         fun isPassiveObservationMode(): Boolean = passiveMode
         fun getLatestFrameId(): Long = latestFrameId.get()
@@ -171,6 +173,7 @@ class ScreenCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         releaseCapture(removeNotification = false)
+        captureDiagnostics.reset()
         passiveFramePolicy.reset()
         captureCancelled.set(false)
         val metrics = resources.displayMetrics
@@ -205,12 +208,14 @@ class ScreenCaptureService : Service() {
             if (captureCancelled.get()) return@setOnImageAvailableListener
             val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
+                if (passiveMode) captureDiagnostics.onFrameAcquired()
                 if (captureCancelled.get()) return@setOnImageAvailableListener
                 // Count source frames, but cap expensive passive geometry analysis.
                 // The finally block still closes every skipped Image object.
                 val now = SystemClock.elapsedRealtime()
                 val frameId = latestFrameId.incrementAndGet()
                 if (passiveMode && !passiveFramePolicy.shouldAnalyze(now)) {
+                    captureDiagnostics.onFrameDropped()
                     return@setOnImageAvailableListener
                 }
 
@@ -218,6 +223,7 @@ class ScreenCaptureService : Service() {
                 val pixelStride = plane.pixelStride
                 val paddedWidth = (plane.rowStride / pixelStride).coerceAtLeast(width)
                 if (!passiveFramePolicy.isWithinPixelBudget(paddedWidth, height)) {
+                    if (passiveMode) captureDiagnostics.onFrameDropped()
                     latestPassiveObservation.set(
                         passiveObserver.observePixels(frameId, width, height, IntArray(0))
                     )
@@ -232,7 +238,14 @@ class ScreenCaptureService : Service() {
                 val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
 
                 if (passiveMode) {
+                    val analysisStartedAt = SystemClock.elapsedRealtime()
                     latestPassiveObservation.set(passiveObserver.observe(frameId, cropped))
+                    val runtime = Runtime.getRuntime()
+                    captureDiagnostics.onFrameAnalyzed(
+                        SystemClock.elapsedRealtime() - analysisStartedAt,
+                        runtime.totalMemory() - runtime.freeMemory(),
+                        runtime.totalMemory()
+                    )
                     cropped.recycle()
                 } else {
                     val jpeg = ByteArrayOutputStream().use { output ->
@@ -267,6 +280,7 @@ class ScreenCaptureService : Service() {
                     }
                 }
             } catch (_: Exception) {
+                if (passiveMode) captureDiagnostics.onFrameDropped()
                 // Lewati frame yang gagal diproses.
             } finally {
                 image.close()
