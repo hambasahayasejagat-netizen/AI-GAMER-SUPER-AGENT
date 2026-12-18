@@ -15,8 +15,8 @@
 - JPEG/Base64 export, retained preview snapshots, and OCR are bypassed.
 - Actual frames flow through `CryptoHexPassiveFrameObserver`, the production edge extractor, and the three-frame lattice grouper.
 - The in-memory temporal window is capped at three frames. Invalid order/dimensions, candidate overflow, or ambiguous grouping remain UNKNOWN with empty slot bounds.
-- No coordinates or screenshots are persisted. In-memory observation state is cleared on stop.
-- The passive mode does not start AccessibilityService. Keep AI Gamer Accessibility access disabled in Android settings during observation.
+- The public observation snapshot contains only frame metadata, VALID/UNKNOWN, slot count, and reason; it exposes no coordinates or bounds. Candidate coordinates exist only in the capped three-frame in-memory working set and are cleared on stop. No screenshots are persisted.
+- The passive mode does not start AccessibilityService; if it is already connected, the app calls `disableSelf()`, and a later connection while passive mode is active immediately disables itself. Keep AI Gamer Accessibility access disabled in Android settings during observation.
 
 ## Permanent gesture lock
 - `tapAt()` and `swipe()` each check the compile-time false `GESTURE_EXECUTION_ENABLED` switch directly and return before building or dispatching a gesture.
