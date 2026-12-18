@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private lateinit var projectionManager: MediaProjectionManager
     private var onVoiceCommand: ((String) -> Unit)? = null
+    private var passiveObservationRequested = false
 
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -37,12 +38,15 @@ class MainActivity : ComponentActivity() {
                 val captureIntent = Intent(this, ScreenCaptureService::class.java).apply {
                     putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                     putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
+                    putExtra(ScreenCaptureService.EXTRA_PASSIVE_OBSERVATION, passiveObservationRequested)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(captureIntent)
                 else startService(captureIntent)
-                Toast.makeText(this, "Izin tangkap layar diberikan.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, if (passiveObservationRequested) "Observasi pasif baca-saja aktif." else "Izin tangkap layar diberikan.", Toast.LENGTH_SHORT).show()
+                passiveObservationRequested = false
             } else {
                 Toast.makeText(this, "Izin tangkap layar dibatalkan.", Toast.LENGTH_SHORT).show()
+                passiveObservationRequested = false
             }
         }
 
@@ -92,6 +96,8 @@ class MainActivity : ComponentActivity() {
                             "Autopilot: " + if (autoPlay) "AKTIF" else
                                 if (GameControlService.AI_DECISION_ENGINE_READY) "NONAKTIF" else "DIKUNCI — engine AI belum terhubung"
                         )
+                        Text("Mode observasi: ${if (ScreenCaptureService.isPassiveObservationMode()) "PASIF BACA-SAJA" else "NORMAL"}")
+                        Text("Hasil geometri pasif: ${ScreenCaptureService.getLatestPassiveObservation()?.status ?: "BELUM ADA"}")
                         Text("Penyegaran status: $refresh")
 
                         if (GameControlService.instance == null) {
@@ -107,6 +113,17 @@ class MainActivity : ComponentActivity() {
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Aktifkan Pengamatan Layar") }
+
+                        OutlinedButton(
+                            onClick = {
+                                GameControlService.instance?.stopAutoPlay()
+                                passiveObservationRequested = true
+                                projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Mulai Observasi Pasif (Baca-Saja)") }
+
+                        Text("Mode pasif tidak memakai kalibrasi tersimpan, OCR, ekspor frame, sentuhan, atau gesture. Nonaktifkan Aksesibilitas AI Gamer di pengaturan Android sebelum mulai.")
 
                         OutlinedTextField(
                             value = command,
