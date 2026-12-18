@@ -25,6 +25,7 @@ class GameControlService : AccessibilityService() {
     companion object {
         // Keep gameplay automation locked until a real vision/decision engine is integrated.
         const val AI_DECISION_ENGINE_READY = false
+        private const val GESTURE_EXECUTION_ENABLED = false
 
         @Volatile var instance: GameControlService? = null
             private set
@@ -75,6 +76,7 @@ class GameControlService : AccessibilityService() {
     fun isAutoPlayEnabled(): Boolean = autopilot.get()
 
     fun tapAt(x: Float, y: Float, durationMs: Long = 80L): Boolean {
+        if (!GESTURE_EXECUTION_ENABLED) return false
         if (!autopilot.get()) return false
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
@@ -87,6 +89,7 @@ class GameControlService : AccessibilityService() {
         startX: Float, startY: Float, endX: Float, endY: Float,
         durationMs: Long = 220L
     ): Boolean {
+        if (!GESTURE_EXECUTION_ENABLED) return false
         if (!autopilot.get()) return false
         val path = Path().apply { moveTo(startX, startY); lineTo(endX, endY) }
         val gesture = GestureDescription.Builder()
