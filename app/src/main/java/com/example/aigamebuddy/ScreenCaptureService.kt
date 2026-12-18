@@ -171,6 +171,7 @@ class ScreenCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         releaseCapture(removeNotification = false)
+        passiveFramePolicy.reset()
         captureCancelled.set(false)
         val metrics = resources.displayMetrics
         val width = (metrics.widthPixels / 2).coerceAtLeast(360)
