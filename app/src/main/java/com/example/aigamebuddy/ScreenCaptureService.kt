@@ -338,12 +338,23 @@ class ScreenCaptureService : Service() {
             executor.execute {
                 var scoreCrop: Bitmap? = null
                 var timerCrop: Bitmap? = null
-                var pendingScoreTask: Task<*>? = null
+                val resourceLease = OcrResourceLease {
+                    scoreCrop?.let { if (!it.isRecycled) it.recycle() }
+                    timerCrop?.let { if (!it.isRecycled) it.recycle() }
+                    if (!cropped.isRecycled) cropped.recycle()
+                    finishOcrRequest(request, requestGeneration, recognizer, executor)
+                }
+                fun observeTaskCompletion(task: Task<*>) {
+                    try {
+                        task.addOnCompleteListener(executor) { resourceLease.taskFinished() }
+                    } catch (_: Exception) {
+                        // Fallback listener avoids leaking the lease if executor listener registration fails.
+                        task.addOnCompleteListener { resourceLease.taskFinished() }
+                    }
+                }
                 try {
                     if (captureCancelled.get() || ocrGeneration.get() != requestGeneration) {
-                        if (!cropped.isRecycled) cropped.recycle()
-                        finishOcrRequest(request, requestGeneration, recognizer, executor)
-                        if (!cropped.isRecycled) cropped.recycle()
+                        resourceLease.closeWhenIdle()
                         return@execute
                     }
                     scoreCrop = regions.scoreCrop(cropped)
@@ -353,15 +364,28 @@ class ScreenCaptureService : Service() {
                         if (ocrCycleGuard.isCurrent(request)) {
                             latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, failure))
                         }
-                        scoreCrop?.let { if (!it.isRecycled) it.recycle() }
-                        timerCrop?.let { if (!it.isRecycled) it.recycle() }
-                        if (!cropped.isRecycled) cropped.recycle()
-                        finishOcrRequest(request, requestGeneration, recognizer, executor)
+                        resourceLease.closeWhenIdle()
                         return@execute
                     }
-                    val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
-                    pendingScoreTask = scoreTask
-                    val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop!!, 0))
+
+                    resourceLease.taskStarted()
+                    val scoreTask = try {
+                        recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
+                    } catch (error: Exception) {
+                        resourceLease.taskFinished()
+                        throw error
+                    }
+                    observeTaskCompletion(scoreTask)
+
+                    resourceLease.taskStarted()
+                    val timerTask = try {
+                        recognizer.process(InputImage.fromBitmap(timerCrop!!, 0))
+                    } catch (error: Exception) {
+                        resourceLease.taskFinished()
+                        throw error
+                    }
+                    observeTaskCompletion(timerTask)
+
                     Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener(executor) {
                         try {
                             if (!captureCancelled.get() &&
@@ -392,28 +416,17 @@ class ScreenCaptureService : Service() {
                                 latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
                             }
                         } finally {
-                            scoreCrop?.let { if (!it.isRecycled) it.recycle() }
-                            timerCrop?.let { if (!it.isRecycled) it.recycle() }
-                            if (!cropped.isRecycled) cropped.recycle()
-                            finishOcrRequest(request, requestGeneration, recognizer, executor)
+                            // Resource lease releases only after both ML Kit completion listeners run.
+                            resourceLease.closeWhenIdle()
                         }
                     }
                 } catch (error: Exception) {
                     if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration) {
                         latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
                     }
-                    val cleanup = {
-                        scoreCrop?.let { if (!it.isRecycled) it.recycle() }
-                        timerCrop?.let { if (!it.isRecycled) it.recycle() }
-                        if (!cropped.isRecycled) cropped.recycle()
-                        finishOcrRequest(request, requestGeneration, recognizer, executor)
-                    }
-                    val pendingTask = pendingScoreTask
-                    if (pendingTask != null && !pendingTask.isComplete) {
-                        pendingTask.addOnCompleteListener(executor) { cleanup() }
-                    } else {
-                        cleanup()
-                    }
+                    // If the first OCR task was already submitted, its completion listener
+                    // retains the crops until it is safe to recycle them.
+                    resourceLease.closeWhenIdle()
                 }
             }
         } catch (error: Exception) {
