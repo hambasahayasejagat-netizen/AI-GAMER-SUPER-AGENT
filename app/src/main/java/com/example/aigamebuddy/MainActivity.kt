@@ -96,6 +96,8 @@ class MainActivity : ComponentActivity() {
                             "Autopilot: " + if (autoPlay) "AKTIF" else
                                 if (GameControlService.AI_DECISION_ENGINE_READY) "NONAKTIF" else "DIKUNCI — engine AI belum terhubung"
                         )
+                        Text("Mode observasi: ${if (ScreenCaptureService.isPassiveObservationMode()) "PASIF BACA-SAJA" else "NORMAL"}")
+                        Text("Hasil geometri pasif: ${ScreenCaptureService.getLatestPassiveObservation()?.status ?: "BELUM ADA"}")
                         Text("Penyegaran status: $refresh")
 
                         if (GameControlService.instance == null) {
