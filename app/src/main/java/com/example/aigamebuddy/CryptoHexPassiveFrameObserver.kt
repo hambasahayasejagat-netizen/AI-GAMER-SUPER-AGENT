@@ -15,9 +15,13 @@ data class CryptoHexPassiveObservationSnapshot(
 
 /** In-memory read-only observer; never loads calibration or emits input. */
 class CryptoHexPassiveFrameObserver {
-    companion object { private const val WINDOW_SIZE = 3 }
+    companion object {
+        private const val WINDOW_SIZE = 3
+        private const val MAX_FRAME_PIXELS = 4_194_304L
+    }
     private val scans = ArrayDeque<CryptoHexEdgeScan>()
 
+    @Synchronized
     fun observe(frameId: Long, bitmap: Bitmap): CryptoHexPassiveObservationSnapshot {
         if (bitmap.isRecycled || bitmap.width < 48 || bitmap.height < 48 || frameId <= 0L) {
             reset()
@@ -25,7 +29,12 @@ class CryptoHexPassiveFrameObserver {
         }
         val width = bitmap.width
         val height = bitmap.height
-        val pixels = IntArray(width * height)
+        val pixelCount = width.toLong() * height.toLong()
+        if (pixelCount > MAX_FRAME_PIXELS) {
+            reset()
+            return unknown(frameId, width, height, "Dimensi frame melebihi batas pemrosesan pasif.")
+        }
+        val pixels = IntArray(pixelCount.toInt())
         return try {
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
             observePixels(frameId, width, height, pixels)
@@ -39,8 +48,9 @@ class CryptoHexPassiveFrameObserver {
 
     @Synchronized
     fun observePixels(frameId: Long, width: Int, height: Int, argb: IntArray): CryptoHexPassiveObservationSnapshot {
-        if (frameId <= 0L || width < 48 || height < 48 ||
-            width.toLong() * height.toLong() != argb.size.toLong()
+        val pixelCount = width.toLong() * height.toLong()
+        if (frameId <= 0L || width < 48 || height < 48 || pixelCount > MAX_FRAME_PIXELS ||
+            pixelCount != argb.size.toLong()
         ) {
             reset()
             return unknown(frameId, width, height, "Identitas, dimensi, atau buffer frame tidak valid.")
@@ -48,7 +58,7 @@ class CryptoHexPassiveFrameObserver {
         return try {
             val scan = CryptoHexHexEdgeCandidateExtractor.extract(frameId, width, height, argb)
             if (scans.isNotEmpty()) {
-                val latest = scans.peekLast()
+                val latest = scans.last()
                 if (frameId <= latest.frameId || width != latest.width || height != latest.height) {
                     reset()
                     return unknown(frameId, width, height, "Urutan ID atau dimensi berubah; jendela temporal direset.")
