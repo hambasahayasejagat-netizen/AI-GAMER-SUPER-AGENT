@@ -100,7 +100,6 @@ class ScreenCaptureService : Service() {
     private val ocrCycleGuard = CryptoHexOcrCycleGuard()
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
-        lastPassiveAnalysisAtMs = 0L
     private var lastPassiveAnalysisAtMs = 0L
     private val passiveObserver = CryptoHexPassiveFrameObserver()
 
