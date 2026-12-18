@@ -184,6 +184,7 @@ class ScreenCaptureService : Service() {
         }
         captureDiagnostics.reset()
         passiveFramePolicy.reset()
+        if (passiveMode) Log.i(TAG, "passive_capture_start mode=read_only")
         captureCancelled.set(false)
         val metrics = resources.displayMetrics
         val width = (metrics.widthPixels / 2).coerceAtLeast(360)
@@ -320,8 +321,11 @@ class ScreenCaptureService : Service() {
                         if (!regionsValid) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
                     }
                 }
-            } catch (_: Exception) {
-                if (passiveMode) captureDiagnostics.onFrameDropped()
+            } catch (error: Exception) {
+                if (passiveMode) {
+                    captureDiagnostics.onFrameDropped()
+                    Log.w(TAG, "passive_frame_processing_failed frameId=${latestFrameId.get()}", error)
+                }
                 pendingCrop?.let { if (!it.isRecycled) it.recycle() }
                 // Lewati frame yang gagal diproses.
             } finally {
