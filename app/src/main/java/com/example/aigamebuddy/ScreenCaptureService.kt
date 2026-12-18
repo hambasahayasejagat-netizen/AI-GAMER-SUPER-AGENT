@@ -37,6 +37,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val ACTION_STOP = "com.example.aigamebuddy.STOP_CAPTURE"
+        const val EXTRA_PASSIVE_OBSERVATION = "extra_passive_observation"
         private const val CHANNEL_ID = "screen_capture_channel"
         private const val NOTIFICATION_ID = 1001
         private const val OCR_INTERVAL_MS = 1_500L
@@ -45,9 +46,11 @@ class ScreenCaptureService : Service() {
         private var latestPreviewFrame: Bitmap? = null
         private val latestFrame = AtomicReference<String?>(null)
         private val latestOcr = AtomicReference<CryptoHexOcrSnapshot?>(null)
+        private val latestPassiveObservation = AtomicReference<CryptoHexLatticeResult?>(null)
         private val latestFrameId = AtomicLong(0L)
         private val frameRegions = AtomicReference<CryptoHexFrameRegions?>(null)
         private val running = AtomicBoolean(false)
+        @Volatile private var passiveMode = false
         fun getLatestFrameBase64(): String? = latestFrame.get()
         /**
          * Returns an owned copy. Callers may crop/recycle it without racing the
@@ -62,6 +65,8 @@ class ScreenCaptureService : Service() {
             }
         }
         fun getLatestOcrSnapshot(): CryptoHexOcrSnapshot? = latestOcr.get()
+        fun getLatestPassiveObservation(): CryptoHexLatticeResult? = latestPassiveObservation.get()
+        fun isPassiveObservationMode(): Boolean = passiveMode
         fun getLatestFrameId(): Long = latestFrameId.get()
         fun hasCryptoHexFrameRegions(): Boolean = frameRegions.get() != null
         fun setCryptoHexFrameRegions(regions: CryptoHexFrameRegions?) {
@@ -82,6 +87,7 @@ class ScreenCaptureService : Service() {
     private val ocrCycleGuard = CryptoHexOcrCycleGuard()
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
+    private val passiveObserver = CryptoHexPassiveFrameObserver()
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -118,6 +124,7 @@ class ScreenCaptureService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            passiveMode = intent.getBooleanExtra(EXTRA_PASSIVE_OBSERVATION, false)
             startCapture(resultCode, resultData)
         } catch (_: Exception) {
             releaseCapture()
@@ -142,13 +149,13 @@ class ScreenCaptureService : Service() {
         val width = (metrics.widthPixels / 2).coerceAtLeast(360)
         val height = (metrics.heightPixels / 2).coerceAtLeast(640)
         // Restore only a previously validated calibration matching this exact capture size.
-        frameRegions.set(CryptoHexCalibrationStore.load(applicationContext, width, height))
+        frameRegions.set(if (passiveMode) null else CryptoHexCalibrationStore.load(applicationContext, width, height))
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val activeProjection = manager.getMediaProjection(resultCode, resultData)
         projection = activeProjection
         activeProjection.registerCallback(projectionCallback, Handler(mainLooper))
 
-        textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        textRecognizer = if (passiveMode) null else TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
         val thread = HandlerThread("AIGameFrameReader").apply { start() }
         workerThread = thread
@@ -167,26 +174,29 @@ class ScreenCaptureService : Service() {
                 val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
                 bitmap.recycle()
 
-                val jpeg = ByteArrayOutputStream().use { output ->
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 55, output)
-                    output.toByteArray()
-                }
-                latestFrame.set(Base64.encodeToString(jpeg, Base64.NO_WRAP))
-
                 val now = SystemClock.elapsedRealtime()
                 val frameId = latestFrameId.incrementAndGet()
-                if (now - lastPreviewFrameAtMs >= PREVIEW_FRAME_INTERVAL_MS) {
-                    val snapshot = cropped.copy(Bitmap.Config.ARGB_8888, false)
-                    if (snapshot != null) {
-                        synchronized(previewFrameLock) {
-                            val previous = latestPreviewFrame
-                            latestPreviewFrame = snapshot
-                            if (previous != null && !previous.isRecycled) previous.recycle()
-                        }
-                        lastPreviewFrameAtMs = now
+                if (passiveMode) {
+                    latestPassiveObservation.set(passiveObserver.observe(frameId, cropped))
+                    cropped.recycle()
+                } else {
+                    val jpeg = ByteArrayOutputStream().use { output ->
+                        cropped.compress(Bitmap.CompressFormat.JPEG, 55, output)
+                        output.toByteArray()
                     }
-                }
-                val recognizer = textRecognizer
+                    latestFrame.set(Base64.encodeToString(jpeg, Base64.NO_WRAP))
+                    if (now - lastPreviewFrameAtMs >= PREVIEW_FRAME_INTERVAL_MS) {
+                        val snapshot = cropped.copy(Bitmap.Config.ARGB_8888, false)
+                        if (snapshot != null) {
+                            synchronized(previewFrameLock) {
+                                val previous = latestPreviewFrame
+                                latestPreviewFrame = snapshot
+                                if (previous != null && !previous.isRecycled) previous.recycle()
+                            }
+                            lastPreviewFrameAtMs = now
+                        }
+                    }
+                    val recognizer = textRecognizer
                 val regions = frameRegions.get()
                 val regionsValid = regions?.isValidFor(cropped.width, cropped.height) == true
                 if (recognizer != null && regions != null &&
@@ -258,6 +268,7 @@ class ScreenCaptureService : Service() {
                     // Without an explicit device calibration, never OCR the full screen.
                     cropped.recycle()
                     if (!regionsValid) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
+                    }
                 }
             } catch (_: Exception) {
                 // Lewati frame yang gagal diproses.
@@ -303,6 +314,8 @@ class ScreenCaptureService : Service() {
         running.set(false)
         latestFrame.set(null)
         latestOcr.set(null)
+        latestPassiveObservation.set(null)
+        passiveObserver.reset()
         frameRegions.set(null)
         virtualDisplay?.release()
         virtualDisplay = null
