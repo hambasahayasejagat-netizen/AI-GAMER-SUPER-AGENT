@@ -73,10 +73,10 @@ class CryptoHexExpandedGeometryRegressionTest {
     }
 
     @Test fun g3_radiusAndSpacingEnvelopeSeparatesExactAndOverLimitCases() {
-        val exact = listOf(65, 77, 89, 135, 185).map {
+        val exact = listOf(65, 74, 83, 89, 135, 185).map {
             CryptoHexEdgeCandidate(it, 185, 16, 12, 0.95f)
         }
-        val over = listOf(65, 77, 90, 135, 185).map {
+        val over = listOf(65, 74, 83, 90, 135, 185).map {
             CryptoHexEdgeCandidate(it, 185, 16, 12, 0.95f)
         }
         assertEquals(CryptoHexLatticeStatus.VALID,
@@ -114,10 +114,10 @@ class CryptoHexExpandedGeometryRegressionTest {
 
     @Test fun g6HorizontalVerticalDiagonalAndIrregularBridgesRemainUnknown() {
         val bridges = listOf(
-            listOf(65 to 185, 72 to 185, 79 to 185, 86 to 185, 145 to 185, 190 to 185),
-            listOf(65 to 180, 65 to 187, 65 to 194, 65 to 201, 145 to 185, 190 to 185),
-            listOf(65 to 180, 72 to 187, 79 to 194, 86 to 201, 145 to 185, 190 to 185),
-            listOf(65 to 180, 72 to 180, 72 to 187, 79 to 194, 86 to 194, 145 to 185)
+            listOf(65 to 185, 72 to 185, 79 to 185, 86 to 185, 93 to 185, 145 to 185, 190 to 185),
+            listOf(65 to 155, 65 to 162, 65 to 169, 65 to 176, 65 to 183, 145 to 185, 190 to 185),
+            listOf(65 to 155, 72 to 162, 79 to 169, 86 to 176, 93 to 183, 145 to 185, 190 to 185),
+            listOf(65 to 155, 72 to 155, 72 to 162, 79 to 169, 86 to 176, 93 to 183, 145 to 185)
         )
         bridges.forEachIndexed { index, points ->
             val candidates = points.map { (x, y) ->
