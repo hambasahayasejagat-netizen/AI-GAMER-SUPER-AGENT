@@ -186,6 +186,7 @@ class ScreenCaptureService : Service() {
     private fun startCapture(resultCode: Int, resultData: Intent) {
         releaseCapture(removeNotification = false)
         captureResources = CaptureResourceRegistry { name, error ->
+            captureDiagnostics.onResourceReleaseFailure()
             Log.w(TAG, "Capture resource release failed: $name", error)
         }
         captureDiagnostics.reset()
@@ -282,6 +283,12 @@ class ScreenCaptureService : Service() {
                 pendingCrop = cropped
 
                 if (passiveMode) {
+                    val orientation = when (resources.configuration.orientation) {
+                        android.content.res.Configuration.ORIENTATION_PORTRAIT -> "portrait"
+                        android.content.res.Configuration.ORIENTATION_LANDSCAPE -> "landscape"
+                        else -> "undefined"
+                    }
+                    captureDiagnostics.onObservedFrame(frameId, cropped.width, cropped.height, orientation)
                     val analysisStartedAt = SystemClock.elapsedRealtime()
                     latestPassiveObservation.set(passiveObserver.observe(frameId, cropped))
                     val runtime = Runtime.getRuntime()
@@ -293,6 +300,7 @@ class ScreenCaptureService : Service() {
                     try {
                         captureDiagnostics.onRuntimeMemorySample(CryptoHexRuntimeMemoryDiagnostics.sample())
                     } catch (error: Exception) {
+                        captureDiagnostics.onPassiveException()
                         Log.w(TAG, "passive_memory_sample_failed", error)
                     }
                     val recognizer = textRecognizer
@@ -361,6 +369,7 @@ class ScreenCaptureService : Service() {
             } catch (error: Exception) {
                 if (passiveMode) {
                     captureDiagnostics.onFrameDropped()
+                    captureDiagnostics.onPassiveException()
                     Log.w(TAG, "passive_frame_processing_failed frameId=${latestFrameId.get()}", error)
                 }
                 pendingCrop?.let { if (!it.isRecycled) it.recycle() }
@@ -483,6 +492,7 @@ class ScreenCaptureService : Service() {
 
                     resourceLease.taskStarted()
                     val scoreTask = try {
+                        captureDiagnostics.onOcrInvocation()
                         recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
                     } catch (error: Exception) {
                         resourceLease.taskFinished()
@@ -492,6 +502,7 @@ class ScreenCaptureService : Service() {
 
                     resourceLease.taskStarted()
                     val timerTask = try {
+                        captureDiagnostics.onOcrInvocation()
                         recognizer.process(InputImage.fromBitmap(timerCrop!!, 0))
                     } catch (error: Exception) {
                         resourceLease.taskFinished()
@@ -638,7 +649,14 @@ class ScreenCaptureService : Service() {
                 "nativeHeapSizeBytes=${stats.nativeHeapSizeBytes} " +
                 "nativeHeapFreeBytes=${stats.nativeHeapFreeBytes} " +
                 "nativePssKb=${stats.nativePssKb} " +
-                "graphicsPssKb=${stats.graphicsPssKb ?: "unavailable"}")
+                "graphicsPssKb=${stats.graphicsPssKb ?: "unavailable"} " +
+                "lastFrameId=${stats.lastFrameId} lastFrameWidth=${stats.lastFrameWidth} " +
+                "lastFrameHeight=${stats.lastFrameHeight} orientation=${stats.lastFrameOrientation} " +
+                "ocrInvocationCount=${stats.ocrInvocationCount} " +
+                "callbacksSuppressedAfterStop=${stats.callbacksSuppressedAfterStop} " +
+                "passiveExceptionCount=${stats.passiveExceptionCount} " +
+                "resourceReleaseFailureCount=${stats.resourceReleaseFailureCount} " +
+                "ocrMode=${if (passiveOcrEnabled) "enabled" else "off"}")
         }
         synchronized(ocrPublicationLock) {
             captureCancelled.set(true)
