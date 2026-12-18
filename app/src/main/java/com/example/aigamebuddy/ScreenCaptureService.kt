@@ -411,7 +411,7 @@ class ScreenCaptureService : Service() {
                 latestOcr.set(snapshot)
             } else {
                 captureDiagnostics.onCallbackSuppressedAfterStop()
-                if (passiveMode) Log.i(TAG, "passive_callback_suppressed_after_stop generation=$generation")
+                Log.i(TAG, "ocr_callback_suppressed_after_stop generation=$generation")
             }
         }
     }
@@ -494,9 +494,10 @@ class ScreenCaptureService : Service() {
                     }
 
                     resourceLease.taskStarted()
+                    val scoreInput = InputImage.fromBitmap(scoreCrop!!, 0)
                     val scoreTask = try {
                         captureDiagnostics.onOcrInvocation()
-                        recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
+                        recognizer.process(scoreInput)
                     } catch (error: Exception) {
                         resourceLease.taskFinished()
                         throw error
@@ -504,9 +505,10 @@ class ScreenCaptureService : Service() {
                     observeTaskCompletion(scoreTask)
 
                     resourceLease.taskStarted()
+                    val timerInput = InputImage.fromBitmap(timerCrop!!, 0)
                     val timerTask = try {
                         captureDiagnostics.onOcrInvocation()
-                        recognizer.process(InputImage.fromBitmap(timerCrop!!, 0))
+                        recognizer.process(timerInput)
                     } catch (error: Exception) {
                         resourceLease.taskFinished()
                         throw error
