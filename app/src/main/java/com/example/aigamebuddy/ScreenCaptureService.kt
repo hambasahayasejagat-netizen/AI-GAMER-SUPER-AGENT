@@ -27,6 +27,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -311,8 +312,8 @@ class ScreenCaptureService : Service() {
                 try {
                     if (captureCancelled.get() || ocrGeneration.get() != requestGeneration) {
                         if (!cropped.isRecycled) cropped.recycle()
-                        ocrCycleGuard.finish(request)
-                        ocrInFlight.set(false)
+                        finishOcrRequest(request, requestGeneration, recognizer, executor)
+                        if (!cropped.isRecycled) cropped.recycle()
                         return@execute
                     }
                     scoreCrop = regions.scoreCrop(cropped)
@@ -325,11 +326,11 @@ class ScreenCaptureService : Service() {
                         scoreCrop?.let { if (!it.isRecycled) it.recycle() }
                         timerCrop?.let { if (!it.isRecycled) it.recycle() }
                         if (!cropped.isRecycled) cropped.recycle()
-                        if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
-                        if (captureCancelled.get()) ocrExecutor?.shutdown()
+                        finishOcrRequest(request, requestGeneration, recognizer, executor)
                         return@execute
                     }
-                    val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
+                    var scoreTask: Task<*>? = null
+                    scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
                     val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop!!, 0))
                     Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener(executor) {
                         try {
@@ -364,19 +365,25 @@ class ScreenCaptureService : Service() {
                             scoreCrop?.let { if (!it.isRecycled) it.recycle() }
                             timerCrop?.let { if (!it.isRecycled) it.recycle() }
                             if (!cropped.isRecycled) cropped.recycle()
-                            if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
-                            if (captureCancelled.get()) ocrExecutor?.shutdown()
+                            finishOcrRequest(request, requestGeneration, recognizer, executor)
                         }
                     }
                 } catch (error: Exception) {
-                    scoreCrop?.let { if (!it.isRecycled) it.recycle() }
-                    timerCrop?.let { if (!it.isRecycled) it.recycle() }
-                    if (!cropped.isRecycled) cropped.recycle()
                     if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration) {
                         latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
                     }
-                    if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
-                    if (captureCancelled.get()) ocrExecutor?.shutdown()
+                    val cleanup = {
+                        scoreCrop?.let { if (!it.isRecycled) it.recycle() }
+                        timerCrop?.let { if (!it.isRecycled) it.recycle() }
+                        if (!cropped.isRecycled) cropped.recycle()
+                        finishOcrRequest(request, requestGeneration, recognizer, executor)
+                    }
+                    val pendingScoreTask = scoreTask
+                    if (pendingScoreTask != null && !pendingScoreTask.isComplete) {
+                        pendingScoreTask.addOnCompleteListener(executor) { cleanup() }
+                    } else {
+                        cleanup()
+                    }
                 }
             }
         } catch (error: Exception) {
@@ -386,6 +393,22 @@ class ScreenCaptureService : Service() {
             }
             if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
             executor.shutdown()
+        }
+    }
+
+    private fun finishOcrRequest(
+        request: CryptoHexOcrCycleGuard.Request,
+        requestGeneration: Long,
+        recognizer: TextRecognizer,
+        executor: ExecutorService
+    ) {
+        ocrCycleGuard.finish(request)
+        ocrInFlight.set(false)
+        if (captureCancelled.get() || ocrGeneration.get() != requestGeneration) {
+            try { recognizer.close() } catch (_: Exception) { }
+            executor.shutdown()
+            if (textRecognizer === recognizer) textRecognizer = null
+            if (ocrExecutor === executor) ocrExecutor = null
         }
     }
 
@@ -444,7 +467,6 @@ class ScreenCaptureService : Service() {
             ocrExecutor = null
         }
         ocrCycleGuard.cancelCycle()
-        ocrInFlight.set(false)
         lastOcrAtMs = 0L
         lastPreviewFrameAtMs = 0L
         synchronized(previewFrameLock) {
