@@ -111,8 +111,9 @@ class ScreenCaptureService : Service() {
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
     private val passiveFramePolicy = CryptoHexCaptureFramePolicy(PASSIVE_ANALYSIS_INTERVAL_MS, MAX_CAPTURE_FRAME_PIXELS)
-    // Reused only by the serialized capture worker; never handed to async OCR/UI.
-    private var captureBitmap: Bitmap? = null
+    // Each capture session owns a distinct worker-only bitmap slot.
+    private class CaptureBitmapSlot(var bitmap: Bitmap? = null)
+    private var captureBitmapSlot: CaptureBitmapSlot? = null
     private val passiveObserver = CryptoHexPassiveFrameObserver()
 
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -206,9 +207,12 @@ class ScreenCaptureService : Service() {
 
         val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader = reader
+        val captureSlot = CaptureBitmapSlot()
+        captureBitmapSlot = captureSlot
         reader.setOnImageAvailableListener({ source ->
             if (captureCancelled.get()) return@setOnImageAvailableListener
             val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+            var pendingCrop: Bitmap? = null
             try {
                 if (passiveMode) captureDiagnostics.onFrameAcquired()
                 if (captureCancelled.get()) return@setOnImageAvailableListener
@@ -231,17 +235,21 @@ class ScreenCaptureService : Service() {
                     )
                     return@setOnImageAvailableListener
                 }
-                val bitmap = captureBitmap?.takeIf {
+                val bitmap = captureSlot.bitmap?.takeIf {
                     !it.isRecycled && it.width == paddedWidth && it.height == height
-                } ?: Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888).also {
-                    captureBitmap = it
+                } ?: run {
+                    captureSlot.bitmap?.let { if (!it.isRecycled) it.recycle() }
+                    Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888).also {
+                        captureSlot.bitmap = it
+                    }
                 }
                 bitmap.copyPixelsFromBuffer(plane.buffer)
-                val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
+                var cropped: Bitmap? = Bitmap.createBitmap(bitmap, 0, 0, width, height)
+                pendingCrop = cropped
 
                 if (passiveMode) {
                     val analysisStartedAt = SystemClock.elapsedRealtime()
-                    latestPassiveObservation.set(passiveObserver.observe(frameId, cropped))
+                    latestPassiveObservation.set(passiveObserver.observe(frameId, cropped!!))
                     val runtime = Runtime.getRuntime()
                     captureDiagnostics.onFrameAnalyzed(
                         SystemClock.elapsedRealtime() - analysisStartedAt,
@@ -249,14 +257,16 @@ class ScreenCaptureService : Service() {
                         runtime.totalMemory()
                     )
                     cropped.recycle()
+                    pendingCrop = null
                 } else {
+                    val frameBitmap = cropped!!
                     val jpeg = ByteArrayOutputStream().use { output ->
-                        cropped.compress(Bitmap.CompressFormat.JPEG, 55, output)
+                        frameBitmap.compress(Bitmap.CompressFormat.JPEG, 55, output)
                         output.toByteArray()
                     }
                     latestFrame.set(Base64.encodeToString(jpeg, Base64.NO_WRAP))
                     if (now - lastPreviewFrameAtMs >= PREVIEW_FRAME_INTERVAL_MS) {
-                        val snapshot = cropped.copy(Bitmap.Config.ARGB_8888, false)
+                        val snapshot = frameBitmap.copy(Bitmap.Config.ARGB_8888, false)
                         if (snapshot != null) {
                             synchronized(previewFrameLock) {
                                 val previous = latestPreviewFrame
@@ -268,21 +278,24 @@ class ScreenCaptureService : Service() {
                     }
                     val recognizer = textRecognizer
                     val regions = frameRegions.get()
-                    val regionsValid = regions?.isValidFor(cropped.width, cropped.height) == true
+                    val regionsValid = regions?.isValidFor(frameBitmap.width, frameBitmap.height) == true
                     if (recognizer != null && regions != null && regionsValid &&
                         now - lastOcrAtMs >= OCR_INTERVAL_MS &&
                         ocrInFlight.compareAndSet(false, true)
                     ) {
                         lastOcrAtMs = now
-                        enqueueOcrFrame(cropped, frameId, now, regions, recognizer)
+                        enqueueOcrFrame(frameBitmap, frameId, now, regions, recognizer)
+                        pendingCrop = null
                     } else {
                         // Without an explicit device calibration, never OCR the full screen.
-                        cropped.recycle()
+                        frameBitmap.recycle()
+                        pendingCrop = null
                         if (!regionsValid) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
                     }
                 }
             } catch (_: Exception) {
                 if (passiveMode) captureDiagnostics.onFrameDropped()
+                pendingCrop?.let { if (!it.isRecycled) it.recycle() }
                 // Lewati frame yang gagal diproses.
             } finally {
                 image.close()
@@ -478,9 +491,11 @@ class ScreenCaptureService : Service() {
         imageReader?.close()
         imageReader = null
         val captureWorker = workerHandler
+        val oldCaptureSlot = captureBitmapSlot
+        captureBitmapSlot = null
         captureWorker?.post {
-            captureBitmap?.let { if (!it.isRecycled) it.recycle() }
-            captureBitmap = null
+            oldCaptureSlot?.bitmap?.let { if (!it.isRecycled) it.recycle() }
+            oldCaptureSlot?.bitmap = null
         }
         workerThread?.quitSafely()
         workerThread = null
