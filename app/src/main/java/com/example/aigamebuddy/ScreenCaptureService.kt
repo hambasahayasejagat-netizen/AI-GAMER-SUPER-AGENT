@@ -329,8 +329,9 @@ class ScreenCaptureService : Service() {
                         finishOcrRequest(request, requestGeneration, recognizer, executor)
                         return@execute
                     }
-                    var scoreTask: Task<*>? = null
-                    scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
+                    var pendingScoreTask: Task<*>? = null
+                    val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
+                    pendingScoreTask = scoreTask
                     val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop!!, 0))
                     Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener(executor) {
                         try {
@@ -378,9 +379,9 @@ class ScreenCaptureService : Service() {
                         if (!cropped.isRecycled) cropped.recycle()
                         finishOcrRequest(request, requestGeneration, recognizer, executor)
                     }
-                    val pendingScoreTask = scoreTask
-                    if (pendingScoreTask != null && !pendingScoreTask.isComplete) {
-                        pendingScoreTask.addOnCompleteListener(executor) { cleanup() }
+                    val pendingTask = pendingScoreTask
+                    if (pendingTask != null && !pendingScoreTask.isComplete) {
+                        pendingTask.addOnCompleteListener(executor) { cleanup() }
                     } else {
                         cleanup()
                     }
@@ -397,7 +398,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun finishOcrRequest(
-        request: CryptoHexOcrCycleGuard.Request,
+        request: CryptoHexOcrRequest,
         requestGeneration: Long,
         recognizer: TextRecognizer,
         executor: ExecutorService
