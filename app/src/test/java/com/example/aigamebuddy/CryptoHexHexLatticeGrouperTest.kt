@@ -310,7 +310,7 @@ class CryptoHexHexLatticeGrouperTest {
         val tray = listOf(
             CryptoHexEdgeCandidate(65, 185, 12, 8, 0.95f),
             CryptoHexEdgeCandidate(72, 192, 12, 8, 0.95f),
-            CryptoHexEdgeCandidate(79, 185, 12, 8, 0.95f),
+            CryptoHexEdgeCandidate(79, 199, 12, 8, 0.95f),
             CryptoHexEdgeCandidate(125, 185, 12, 8, 0.95f),
             CryptoHexEdgeCandidate(165, 185, 12, 8, 0.95f)
         )
