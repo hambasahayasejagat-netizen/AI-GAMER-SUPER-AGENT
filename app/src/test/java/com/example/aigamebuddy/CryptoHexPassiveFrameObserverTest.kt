@@ -17,7 +17,7 @@ class CryptoHexPassiveFrameObserverTest {
         assertEquals(CryptoHexLatticeStatus.UNKNOWN, first.status)
         assertEquals(CryptoHexLatticeStatus.UNKNOWN, second.status)
         assertEquals(CryptoHexLatticeStatus.UNKNOWN, third.status)
-        assertTrue(third.slotBounds.isEmpty())
+        assertEquals(0, third.slotCount)
         assertEquals(3, observer.bufferedFrameCount())
     }
 
@@ -28,7 +28,7 @@ class CryptoHexPassiveFrameObserverTest {
         val result = observer.observePixels(9L, 96, 96, blankFrame())
 
         assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.status)
-        assertTrue(result.slotBounds.isEmpty())
+        assertEquals(0, result.slotCount)
         assertEquals(0, observer.bufferedFrameCount())
     }
 
