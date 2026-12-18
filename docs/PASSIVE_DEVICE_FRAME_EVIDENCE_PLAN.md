@@ -40,16 +40,18 @@ Preconditions:
 2. Owner explicitly authorizes physical-device passive observation for the named device, build artifact, branch/commit, and duration.
 3. The app is already available to the owner through their normal approved process. This plan does not authorize installation or provide permission to install an APK.
 4. Confirm passive/read-only mode; verify `GESTURE_EXECUTION_ENABLED = false` and `AI_DECISION_ENGINE_READY = false`.
-5. No PR or release governance setting is changed.
+5. **Critical OCR gate:** the current passive capture code may invoke the approved Profile A OCR when a delivered frame happens to be exactly 352 × 800. Therefore this evidence-only session MUST use a separately reviewed diagnostic build/configuration that proves OCR is disabled for the entire session. The current build must not be run for evidence collection unless an existing, verified OCR-off mechanism is demonstrated. If no such mechanism exists, stop here and request separate owner authorization for a minimal diagnostics-only OCR-disable change; do not implement it under this plan.
+6. No PR or release governance setting is changed.
 
 Procedure after authorization:
 1. Record device model, Android version, display orientation, display configuration, app build/commit, and session start timestamp.
 2. Start one passive MediaProjection session using the explicit user consent flow.
 3. Observe the dimensions reported by the bitmap actually delivered to the passive observer/OCR boundary. Record width, height, frame ID, monotonic timestamp, and orientation.
-4. Do not invoke OCR on an unapproved Profile B. During this evidence-only session, retain only dimension/diagnostic metadata; do not derive, save, or publish ROI coordinates.
-5. Limit active observation to **30 seconds maximum** after the first valid frame. Stop sooner once sufficient dimension samples are recorded. Absolute session cap: **60 seconds** from capture start, including startup and cleanup.
-6. Request STOP explicitly. Wait for the service STOP/final diagnostics and resource cleanup confirmation.
-7. If STOP or cleanup is not confirmed promptly, do not restart capture; record the failure and end the test according to the app's safe shutdown procedure.
+4. Verify from the diagnostic build/configuration and runtime logs that OCR recognizer/task invocation count remains zero, including when dimensions equal 352 × 800. If zero OCR cannot be guaranteed, do not start the session.
+5. Retain only dimension/diagnostic metadata; do not derive, save, or publish ROI coordinates.
+6. Limit active observation to **30 seconds maximum** after the first valid frame. Stop sooner once sufficient dimension samples are recorded. Absolute session cap: **60 seconds** from capture start, including startup and cleanup.
+7. Request STOP explicitly. Wait for the service STOP/final diagnostics and resource cleanup confirmation.
+8. If STOP or cleanup is not confirmed promptly, do not restart capture; record the failure and end the test according to the app's safe shutdown procedure.
 
 No background or unattended observation. No repeated sessions or orientation switching unless separately listed in the owner authorization.
 
