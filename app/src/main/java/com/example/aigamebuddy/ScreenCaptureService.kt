@@ -244,12 +244,12 @@ class ScreenCaptureService : Service() {
                     }
                 }
                 bitmap.copyPixelsFromBuffer(plane.buffer)
-                var cropped: Bitmap? = Bitmap.createBitmap(bitmap, 0, 0, width, height)
+                val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
                 pendingCrop = cropped
 
                 if (passiveMode) {
                     val analysisStartedAt = SystemClock.elapsedRealtime()
-                    latestPassiveObservation.set(passiveObserver.observe(frameId, cropped!!))
+                    latestPassiveObservation.set(passiveObserver.observe(frameId, cropped))
                     val runtime = Runtime.getRuntime()
                     captureDiagnostics.onFrameAnalyzed(
                         SystemClock.elapsedRealtime() - analysisStartedAt,
@@ -259,7 +259,7 @@ class ScreenCaptureService : Service() {
                     cropped.recycle()
                     pendingCrop = null
                 } else {
-                    val frameBitmap = cropped!!
+                    val frameBitmap = cropped
                     val jpeg = ByteArrayOutputStream().use { output ->
                         frameBitmap.compress(Bitmap.CompressFormat.JPEG, 55, output)
                         output.toByteArray()
