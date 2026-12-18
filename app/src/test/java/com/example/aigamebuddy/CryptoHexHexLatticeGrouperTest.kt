@@ -249,25 +249,75 @@ class CryptoHexHexLatticeGrouperTest {
         assertTrue(result.lattice.slotBounds.isEmpty())
     }
 
-    @Test fun legacyUnionFindBridgeFixtureReproducesFalseThreeSlotValidBaseline() {
+    @Test fun boundedDiameterRejectsLegacyBridgeAndEmitsNoPartialSlots() {
         val board = surfaceBoardCandidates()
-        // Baseline only: four independent objects plus a high-support connector.
-        // All candidates pass the surface-aware tray filters and reach union-find.
         val independentObjects = listOf(65, 85, 125, 165).map { x ->
             CryptoHexEdgeCandidate(x, 185, 12, 8, 0.95f)
         }
+        // Deliberately stronger than its neighbors: edgeSupport must not bypass
+        // the spatial integrity check.
         val bridgeHypothesis = CryptoHexEdgeCandidate(75, 185, 12, 8, 0.99f)
-        val scan = surfaceScan(131L, board + independentObjects + bridgeHypothesis)
+        val result = CryptoHexHexLatticeGrouper.group(
+            surfaceScan(131L, board + independentObjects + bridgeHypothesis)
+        )
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.status)
+        assertTrue(result.slotBounds.isEmpty())
+        assertTrue(result.reason.contains("diameter 2D"))
+    }
 
-        val result = CryptoHexHexLatticeGrouper.group(scan)
+    @Test fun boundedDiameterResultIsIndependentOfCandidateOrder() {
+        val board = surfaceBoardCandidates()
+        val tray = listOf(65, 85, 125, 165).map { x ->
+            CryptoHexEdgeCandidate(x, 185, 12, 8, 0.95f)
+        } + CryptoHexEdgeCandidate(75, 185, 12, 8, 0.99f)
+        val forward = CryptoHexHexLatticeGrouper.group(surfaceScan(132L, board + tray))
+        val reversed = CryptoHexHexLatticeGrouper.group(surfaceScan(132L, board + tray.reversed()))
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, forward.status)
+        assertEquals(forward.status, reversed.status)
+        assertTrue(forward.slotBounds.isEmpty())
+        assertTrue(reversed.slotBounds.isEmpty())
+        assertTrue(forward.reason.contains("diameter 2D"))
+        assertTrue(reversed.reason.contains("diameter 2D"))
+    }
 
-        // The legacy proximity-only union-find is expected to collapse
-        // {65, 75, 85} into one representative at x=75.
+    @Test fun boundedDiameterAllowsNormalRadiusTwelveComponentAtExactLimit() {
+        val board = surfaceBoardCandidates()
+        // Adjacent links are 9 px (within mergeDistance 10.5); endpoint span
+        // is exactly 18 px, matching 1.5 * radiusX (12).
+        val tray = listOf(65, 74, 83, 125, 165).map { x ->
+            CryptoHexEdgeCandidate(x, 185, 12, 8, 0.95f)
+        }
+        val result = CryptoHexHexLatticeGrouper.group(surfaceScan(133L, board + tray))
         assertEquals(CryptoHexLatticeStatus.VALID, result.status)
         assertEquals(setOf(0, 1, 2), result.slotBounds.keys)
-        assertEquals(PixelRect(63, 177, 88, 194), result.slotBounds[0])
-        assertEquals(PixelRect(113, 177, 138, 194), result.slotBounds[1])
-        assertEquals(PixelRect(153, 177, 178, 194), result.slotBounds[2])
     }
+
+    @Test fun boundedDiameterRejectsComponentJustAboveExactLimit() {
+        val board = surfaceBoardCandidates()
+        // Adjacent links remain <= 10.5 px, but the 19 px endpoint span
+        // exceeds the 18 px radius-aware component envelope.
+        val tray = listOf(65, 74, 84, 125, 165).map { x ->
+            CryptoHexEdgeCandidate(x, 185, 12, 8, 0.95f)
+        }
+        val result = CryptoHexHexLatticeGrouper.group(surfaceScan(134L, board + tray))
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.status)
+        assertTrue(result.slotBounds.isEmpty())
+        assertTrue(result.reason.contains("diameter 2D"))
+    }
+
+    @Test fun boundedDiameterMeasuresBothAxesForDiagonalBridge() {
+        val board = surfaceBoardCandidates()
+        val tray = listOf(
+            CryptoHexEdgeCandidate(65, 185, 12, 8, 0.95f),
+            CryptoHexEdgeCandidate(74, 194, 12, 8, 0.95f),
+            CryptoHexEdgeCandidate(83, 185, 12, 8, 0.95f),
+            CryptoHexEdgeCandidate(125, 185, 12, 8, 0.95f),
+            CryptoHexEdgeCandidate(165, 185, 12, 8, 0.95f)
+        )
+        val result = CryptoHexHexLatticeGrouper.group(surfaceScan(135L, board + tray))
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.status)
+        assertTrue(result.slotBounds.isEmpty())
+    }
+
 
 }
