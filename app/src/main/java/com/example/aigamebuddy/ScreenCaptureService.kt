@@ -131,9 +131,11 @@ class ScreenCaptureService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             passiveMode = intent.getBooleanExtra(EXTRA_PASSIVE_OBSERVATION, false)
+            if (passiveMode) GameControlService.instance?.disableSelf()
             startCapture(resultCode, resultData)
         } catch (_: Exception) {
             releaseCapture()
+            passiveMode = false
             stopSelf()
         }
         return START_NOT_STICKY
