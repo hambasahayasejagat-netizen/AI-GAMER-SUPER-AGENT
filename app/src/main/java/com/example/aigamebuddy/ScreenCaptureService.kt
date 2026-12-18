@@ -351,6 +351,7 @@ class ScreenCaptureService : Service() {
 
     override fun onDestroy() {
         releaseCapture()
+        passiveMode = false
         super.onDestroy()
     }
 
