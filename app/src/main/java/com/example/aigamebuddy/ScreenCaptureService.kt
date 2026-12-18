@@ -278,6 +278,11 @@ class ScreenCaptureService : Service() {
                         runtime.totalMemory() - runtime.freeMemory(),
                         runtime.totalMemory()
                     )
+                    try {
+                        captureDiagnostics.onRuntimeMemorySample(CryptoHexRuntimeMemoryDiagnostics.sample())
+                    } catch (error: Exception) {
+                        Log.w(TAG, "passive_memory_sample_failed", error)
+                    }
                     cropped.recycle()
                     pendingCrop = null
                 } else {
@@ -515,7 +520,13 @@ class ScreenCaptureService : Service() {
                 "dropped=${stats.framesDropped} dropRatio=${stats.dropRatio} " +
                 "lastLatencyMs=${stats.lastAnalysisLatencyMs} maxLatencyMs=${stats.maxAnalysisLatencyMs} " +
                 "heapUsedBytes=${stats.sampledHeapUsedBytes} peakHeapUsedBytes=${stats.peakSampledHeapUsedBytes} " +
-                "heapCommittedBytes=${stats.sampledHeapCommittedBytes}")
+                "heapCommittedBytes=${stats.sampledHeapCommittedBytes} " +
+                "nativeHeapAllocatedBytes=${stats.nativeHeapAllocatedBytes} " +
+                "peakNativeHeapAllocatedBytes=${stats.peakNativeHeapAllocatedBytes} " +
+                "nativeHeapSizeBytes=${stats.nativeHeapSizeBytes} " +
+                "nativeHeapFreeBytes=${stats.nativeHeapFreeBytes} " +
+                "nativePssKb=${stats.nativePssKb} " +
+                "graphicsPssKb=${stats.graphicsPssKb ?: "unavailable"}")
         }
         captureCancelled.set(true)
         ocrGeneration.incrementAndGet()
