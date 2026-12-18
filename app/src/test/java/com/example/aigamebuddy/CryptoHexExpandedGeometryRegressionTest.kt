@@ -115,9 +115,9 @@ class CryptoHexExpandedGeometryRegressionTest {
     @Test fun g6HorizontalVerticalDiagonalAndIrregularBridgesRemainUnknown() {
         val bridges = listOf(
             listOf(65 to 185, 72 to 185, 79 to 185, 86 to 185, 93 to 185, 145 to 185, 190 to 185),
-            listOf(65 to 155, 65 to 162, 65 to 169, 65 to 176, 65 to 183, 145 to 185, 190 to 185),
-            listOf(65 to 155, 72 to 162, 79 to 169, 86 to 176, 93 to 183, 145 to 185, 190 to 185),
-            listOf(65 to 155, 72 to 155, 72 to 162, 79 to 169, 86 to 176, 93 to 183, 145 to 185)
+            listOf(65 to 158, 65 to 165, 65 to 172, 65 to 179, 65 to 186, 145 to 185, 190 to 185),
+            listOf(65 to 158, 72 to 165, 79 to 172, 86 to 179, 93 to 186, 145 to 185, 190 to 185),
+            listOf(65 to 158, 72 to 158, 72 to 165, 79 to 172, 86 to 179, 93 to 186, 145 to 185)
         )
         bridges.forEachIndexed { index, points ->
             val candidates = points.map { (x, y) ->
