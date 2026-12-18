@@ -309,6 +309,7 @@ class ScreenCaptureService : Service() {
             executor.execute {
                 var scoreCrop: Bitmap? = null
                 var timerCrop: Bitmap? = null
+                var pendingScoreTask: Task<*>? = null
                 try {
                     if (captureCancelled.get() || ocrGeneration.get() != requestGeneration) {
                         if (!cropped.isRecycled) cropped.recycle()
@@ -329,7 +330,6 @@ class ScreenCaptureService : Service() {
                         finishOcrRequest(request, requestGeneration, recognizer, executor)
                         return@execute
                     }
-                    var pendingScoreTask: Task<*>? = null
                     val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop!!, 0))
                     pendingScoreTask = scoreTask
                     val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop!!, 0))
@@ -380,7 +380,7 @@ class ScreenCaptureService : Service() {
                         finishOcrRequest(request, requestGeneration, recognizer, executor)
                     }
                     val pendingTask = pendingScoreTask
-                    if (pendingTask != null && !pendingScoreTask.isComplete) {
+                    if (pendingTask != null && !pendingTask.isComplete) {
                         pendingTask.addOnCompleteListener(executor) { cleanup() }
                     } else {
                         cleanup()
