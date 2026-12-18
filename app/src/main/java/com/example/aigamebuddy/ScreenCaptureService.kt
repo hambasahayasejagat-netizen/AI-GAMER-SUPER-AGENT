@@ -115,6 +115,9 @@ class ScreenCaptureService : Service() {
     private class CaptureBitmapSlot(var bitmap: Bitmap? = null)
     private var captureBitmapSlot: CaptureBitmapSlot? = null
     private val passiveObserver = CryptoHexPassiveFrameObserver()
+    private var captureResources = CaptureResourceRegistry { name, error ->
+        Log.w(TAG, "Capture resource release failed: $name", error)
+    }
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -176,6 +179,9 @@ class ScreenCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         releaseCapture(removeNotification = false)
+        captureResources = CaptureResourceRegistry { name, error ->
+            Log.w(TAG, "Capture resource release failed: $name", error)
+        }
         captureDiagnostics.reset()
         passiveFramePolicy.reset()
         captureCancelled.set(false)
@@ -201,14 +207,30 @@ class ScreenCaptureService : Service() {
             Thread(runnable, "AIGameOcrWorker").apply { priority = Thread.NORM_PRIORITY }
         }
 
+        val captureSlot = CaptureBitmapSlot()
         val thread = HandlerThread("AIGameFrameReader", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
+        val handler = Handler(thread.looper)
         workerThread = thread
-        workerHandler = Handler(thread.looper)
+        workerHandler = handler
+        captureBitmapSlot = captureSlot
+        captureResources.register("capture-worker") {
+            handler.post {
+                captureSlot.bitmap?.let { if (!it.isRecycled) it.recycle() }
+                captureSlot.bitmap = null
+            }
+            thread.quitSafely()
+            if (workerThread === thread) workerThread = null
+            if (workerHandler === handler) workerHandler = null
+            if (captureBitmapSlot === captureSlot) captureBitmapSlot = null
+        }
 
         val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader = reader
-        val captureSlot = CaptureBitmapSlot()
-        captureBitmapSlot = captureSlot
+        captureResources.register("image-reader") {
+            reader.setOnImageAvailableListener(null, null)
+            reader.close()
+            if (imageReader === reader) imageReader = null
+        }
         reader.setOnImageAvailableListener({ source ->
             if (captureCancelled.get()) return@setOnImageAvailableListener
             val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
@@ -302,11 +324,16 @@ class ScreenCaptureService : Service() {
             }
         }, workerHandler)
 
-        virtualDisplay = activeProjection.createVirtualDisplay(
+        val display = activeProjection.createVirtualDisplay(
             "AIGamerScreen", width, height, metrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface, null, workerHandler
+            reader.surface, null, handler
         )
+        virtualDisplay = display
+        captureResources.register("virtual-display") {
+            display.release()
+            if (virtualDisplay === display) virtualDisplay = null
+        }
         running.set(true)
     }
 
@@ -498,21 +525,7 @@ class ScreenCaptureService : Service() {
         latestPassiveObservation.set(null)
         passiveObserver.reset()
         frameRegions.set(null)
-        virtualDisplay?.release()
-        virtualDisplay = null
-        imageReader?.setOnImageAvailableListener(null, null)
-        imageReader?.close()
-        imageReader = null
-        val captureWorker = workerHandler
-        val oldCaptureSlot = captureBitmapSlot
-        captureBitmapSlot = null
-        captureWorker?.post {
-            oldCaptureSlot?.bitmap?.let { if (!it.isRecycled) it.recycle() }
-            oldCaptureSlot?.bitmap = null
-        }
-        workerThread?.quitSafely()
-        workerThread = null
-        workerHandler = null
+        captureResources.releaseAll()
         if (!ocrInFlight.get()) {
             textRecognizer?.close()
             textRecognizer = null
