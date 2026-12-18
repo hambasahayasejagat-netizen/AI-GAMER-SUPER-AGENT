@@ -322,7 +322,7 @@ class ScreenCaptureService : Service() {
             } finally {
                 image.close()
             }
-        }, workerHandler)
+        }, handler)
 
         val display = activeProjection.createVirtualDisplay(
             "AIGamerScreen", width, height, metrics.densityDpi,
