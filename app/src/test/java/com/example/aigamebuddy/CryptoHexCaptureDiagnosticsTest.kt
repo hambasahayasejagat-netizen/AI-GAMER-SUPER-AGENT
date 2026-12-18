@@ -26,6 +26,37 @@ class CryptoHexCaptureDiagnosticsTest {
     }
 
     @Test
+    fun tracksNativeHeapPeakAndNullableGraphicsMemory() {
+        val diagnostics = CryptoHexCaptureDiagnostics()
+        diagnostics.onRuntimeMemorySample(
+            CryptoHexRuntimeMemoryDiagnostics.Snapshot(
+                nativeHeapAllocatedBytes = 2_000L,
+                nativeHeapSizeBytes = 8_000L,
+                nativeHeapFreeBytes = 6_000L,
+                nativePssKb = 120,
+                graphicsPssKb = null
+            )
+        )
+        diagnostics.onRuntimeMemorySample(
+            CryptoHexRuntimeMemoryDiagnostics.Snapshot(
+                nativeHeapAllocatedBytes = 3_500L,
+                nativeHeapSizeBytes = 9_000L,
+                nativeHeapFreeBytes = 5_500L,
+                nativePssKb = 140,
+                graphicsPssKb = 512
+            )
+        )
+
+        val snapshot = diagnostics.snapshot()
+        assertEquals(3_500L, snapshot.nativeHeapAllocatedBytes)
+        assertEquals(3_500L, snapshot.peakNativeHeapAllocatedBytes)
+        assertEquals(9_000L, snapshot.nativeHeapSizeBytes)
+        assertEquals(5_500L, snapshot.nativeHeapFreeBytes)
+        assertEquals(140, snapshot.nativePssKb)
+        assertEquals(512, snapshot.graphicsPssKb)
+    }
+
+    @Test
     fun tracksPeakHeapSampleAndResetsForNewSession() {
         val diagnostics = CryptoHexCaptureDiagnostics()
         diagnostics.onFrameAcquired()
