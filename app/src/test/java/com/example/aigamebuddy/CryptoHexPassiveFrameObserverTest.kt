@@ -22,6 +22,16 @@ class CryptoHexPassiveFrameObserverTest {
     }
 
     @Test
+    fun rejectsOversizedFrameWithoutBuffering() {
+        val observer = CryptoHexPassiveFrameObserver()
+
+        val result = observer.observePixels(1L, 4096, 4096, intArrayOf(0))
+
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, result.status)
+        assertEquals(0, observer.bufferedFrameCount())
+    }
+
+    @Test
     fun rejectsOutOfOrderFramesAndResetsTemporalWindow() {
         val observer = CryptoHexPassiveFrameObserver()
         observer.observePixels(10L, 96, 96, blankFrame())
