@@ -8,7 +8,6 @@ class CryptoHexPassiveFrameObserver {
     companion object { private const val WINDOW_SIZE = 3 }
     private val scans = ArrayDeque<CryptoHexEdgeScan>()
 
-    @Synchronized
     fun observe(frameId: Long, bitmap: Bitmap): CryptoHexLatticeResult {
         fun unknown(reason: String) = CryptoHexLatticeResult(
             CryptoHexLatticeStatus.UNKNOWN, frameId,
@@ -25,8 +24,29 @@ class CryptoHexPassiveFrameObserver {
         val pixels = IntArray(width * height)
         return try {
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-            val scan = CryptoHexHexEdgeCandidateExtractor.extract(frameId, width, height, pixels)
+            observePixels(frameId, width, height, pixels)
+        } catch (_: Exception) {
+            reset()
+            unknown("Pemrosesan frame gagal; status diturunkan menjadi UNKNOWN.")
+        } finally {
             pixels.fill(0)
+        }
+    }
+
+    @Synchronized
+    fun observePixels(frameId: Long, width: Int, height: Int, argb: IntArray): CryptoHexLatticeResult {
+        fun unknown(reason: String) = CryptoHexLatticeResult(
+            CryptoHexLatticeStatus.UNKNOWN, frameId, width, height,
+            null, emptyList(), emptyMap(), reason
+        )
+        if (frameId <= 0L || width < 48 || height < 48 ||
+            width.toLong() * height.toLong() != argb.size.toLong()
+        ) {
+            reset()
+            return unknown("Identitas, dimensi, atau buffer frame tidak valid.")
+        }
+        return try {
+            val scan = CryptoHexHexEdgeCandidateExtractor.extract(frameId, width, height, argb)
             if (scans.isNotEmpty()) {
                 val latest = scans.peekLast()
                 if (frameId <= latest.frameId || width != latest.width || height != latest.height) {
@@ -41,7 +61,6 @@ class CryptoHexPassiveFrameObserver {
             if (result.status == CryptoHexLatticeStatus.VALID && result.slotBounds.keys != setOf(0, 1, 2))
                 unknown("Hasil temporal tidak membuktikan tepat tiga slot.") else result
         } catch (_: Exception) {
-            pixels.fill(0)
             reset()
             unknown("Pemrosesan frame gagal; status diturunkan menjadi UNKNOWN.")
         }
