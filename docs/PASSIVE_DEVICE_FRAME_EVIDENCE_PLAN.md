@@ -127,3 +127,10 @@ No scaling, resizing, normalization, forced cropping, auto-calibration, inferred
 - Approval scope: the plan and its safeguards only.
 - Physical-device observation, APK installation, MediaProjection session, and frame collection: NOT YET AUTHORIZED; require a separate explicit execution authorization.
 - All repository, release, signing, and gesture safety locks remain unchanged.
+
+
+## 9. Final STOP diagnostic fields (candidate implementation)
+
+The passive final STOP summary records the last bitmap delivered to the passive observer: frame ID, exact bitmap width and height, and current display orientation (`portrait`, `landscape`, or `undefined`). It also records `ocrInvocationCount` (incremented immediately before each actual `TextRecognizer.process` call), stale callback publication attempts rejected by the generation guard, passive processing/memory-sampling exceptions, and resource-release callback failures. Existing frame counters, latency, JVM heap, native heap, native PSS, and nullable graphics PSS remain included.
+
+Unit tests verify counter behavior, not a physical device session. A zero OCR count is future session evidence only when the final STOP summary is present for the exact tested commit. A zero resource-release failure count means no release callback reported an exception; it is not proof of OS-level reclamation.
