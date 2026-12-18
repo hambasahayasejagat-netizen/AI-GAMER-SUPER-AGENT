@@ -21,7 +21,15 @@ internal class CryptoHexCaptureDiagnostics {
         val nativeHeapSizeBytes: Long,
         val nativeHeapFreeBytes: Long,
         val nativePssKb: Int,
-        val graphicsPssKb: Int?
+        val graphicsPssKb: Int?,
+        val lastFrameId: Long,
+        val lastFrameWidth: Int,
+        val lastFrameHeight: Int,
+        val lastFrameOrientation: String,
+        val ocrInvocationCount: Long,
+        val callbacksSuppressedAfterStop: Long,
+        val passiveExceptionCount: Long,
+        val resourceReleaseFailureCount: Long
     )
 
     private var acquired = 0L
@@ -39,6 +47,25 @@ internal class CryptoHexCaptureDiagnostics {
     private var nativeHeapFree = 0L
     private var nativePss = 0
     private var graphicsPss: Int? = null
+    private var lastFrameId = 0L
+    private var lastFrameWidth = 0
+    private var lastFrameHeight = 0
+    private var lastFrameOrientation = "unknown"
+    private var ocrInvocationCount = 0L
+    private var callbacksSuppressedAfterStop = 0L
+    private var passiveExceptionCount = 0L
+    private var resourceReleaseFailureCount = 0L
+
+    @Synchronized fun onObservedFrame(frameId: Long, width: Int, height: Int, orientation: String) {
+        lastFrameId = frameId
+        lastFrameWidth = width
+        lastFrameHeight = height
+        lastFrameOrientation = orientation
+    }
+    @Synchronized fun onOcrInvocation() { ocrInvocationCount++ }
+    @Synchronized fun onCallbackSuppressedAfterStop() { callbacksSuppressedAfterStop++ }
+    @Synchronized fun onPassiveException() { passiveExceptionCount++ }
+    @Synchronized fun onResourceReleaseFailure() { resourceReleaseFailureCount++ }
 
     @Synchronized fun onRuntimeMemorySample(sample: CryptoHexRuntimeMemoryDiagnostics.Snapshot) {
         nativeHeapAllocated = sample.nativeHeapAllocatedBytes
@@ -83,7 +110,15 @@ internal class CryptoHexCaptureDiagnostics {
             nativeHeapSizeBytes = nativeHeapSize,
             nativeHeapFreeBytes = nativeHeapFree,
             nativePssKb = nativePss,
-            graphicsPssKb = graphicsPss
+            graphicsPssKb = graphicsPss,
+            lastFrameId = lastFrameId,
+            lastFrameWidth = lastFrameWidth,
+            lastFrameHeight = lastFrameHeight,
+            lastFrameOrientation = lastFrameOrientation,
+            ocrInvocationCount = ocrInvocationCount,
+            callbacksSuppressedAfterStop = callbacksSuppressedAfterStop,
+            passiveExceptionCount = passiveExceptionCount,
+            resourceReleaseFailureCount = resourceReleaseFailureCount
         )
     }
 
@@ -103,5 +138,13 @@ internal class CryptoHexCaptureDiagnostics {
         nativeHeapFree = 0L
         nativePss = 0
         graphicsPss = null
+        lastFrameId = 0L
+        lastFrameWidth = 0
+        lastFrameHeight = 0
+        lastFrameOrientation = "unknown"
+        ocrInvocationCount = 0L
+        callbacksSuppressedAfterStop = 0L
+        passiveExceptionCount = 0L
+        resourceReleaseFailureCount = 0L
     }
 }
