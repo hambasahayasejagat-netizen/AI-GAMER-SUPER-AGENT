@@ -109,6 +109,7 @@ class ScreenCaptureService : Service() {
     private val captureCancelled = AtomicBoolean(true)
     private val ocrGeneration = AtomicLong(0L)
     private val ocrCycleGuard = CryptoHexOcrCycleGuard()
+    private val ocrPublicationLock = Any()
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
     private val passiveFramePolicy = CryptoHexCaptureFramePolicy(PASSIVE_ANALYSIS_INTERVAL_MS, MAX_CAPTURE_FRAME_PIXELS)
@@ -304,7 +305,10 @@ class ScreenCaptureService : Service() {
                         if (recognizer != null &&
                             !CryptoHexApprovedHudRoi.isValidFor(cropped.width, cropped.height)
                         ) {
-                            latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
+                            publishOcrIfCurrent(
+                                ocrGeneration.get(),
+                                CryptoHexOcrParser.waitingForCalibration(frameId, now)
+                            )
                         }
                         cropped.recycle()
                         pendingCrop = null
@@ -341,7 +345,10 @@ class ScreenCaptureService : Service() {
                         // Without an explicit device calibration, never OCR the full screen.
                         frameBitmap.recycle()
                         pendingCrop = null
-                        if (!regionsValid) latestOcr.set(CryptoHexOcrParser.waitingForCalibration(frameId, now))
+                        if (!regionsValid) publishOcrIfCurrent(
+                            ocrGeneration.get(),
+                            CryptoHexOcrParser.waitingForCalibration(frameId, now)
+                        )
                     }
                 }
             } catch (error: Exception) {
@@ -376,6 +383,20 @@ class ScreenCaptureService : Service() {
      * STOP invalidates publication through the generation token, but never
      * recycles memory still potentially read by ML Kit.
      */
+    private fun publishOcrIfCurrent(
+        generation: Long,
+        snapshot: CryptoHexOcrSnapshot,
+        request: CryptoHexOcrRequest? = null
+    ) {
+        synchronized(ocrPublicationLock) {
+            if (!captureCancelled.get() && ocrGeneration.get() == generation &&
+                (request == null || ocrCycleGuard.isCurrent(request))
+            ) {
+                latestOcr.set(snapshot)
+            }
+        }
+    }
+
     private fun enqueueOcrFrame(
         cropped: Bitmap,
         frameId: Long,
@@ -386,7 +407,11 @@ class ScreenCaptureService : Service() {
     ) {
         val request = ocrCycleGuard.begin(frameId)
         val requestGeneration = ocrGeneration.get()
-        latestOcr.set(CryptoHexOcrParser.processing(frameId, request.requestId, capturedAtMs))
+        publishOcrIfCurrent(
+            requestGeneration,
+            CryptoHexOcrParser.processing(frameId, request.requestId, capturedAtMs),
+            request
+        )
         val executor = ocrExecutor
         if (executor == null || captureCancelled.get()) {
             if (!cropped.isRecycled) cropped.recycle()
@@ -439,7 +464,11 @@ class ScreenCaptureService : Service() {
                     if (scoreCrop == null || timerCrop == null) {
                         val failure = IllegalStateException("HUD crop unavailable")
                         if (ocrCycleGuard.isCurrent(request)) {
-                            latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, failure))
+                            publishOcrIfCurrent(
+                                requestGeneration,
+                                CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, failure),
+                                request
+                            )
                         }
                         resourceLease.closeWhenIdle()
                         return@execute
@@ -483,23 +512,35 @@ class ScreenCaptureService : Service() {
                                     val hudText = "Score $scoreText Timer $timerText"
                                     val status = if (hudText.isBlank() || scoreText.isBlank() || timerText.isBlank())
                                         CryptoHexOcrStatus.EMPTY else CryptoHexOcrStatus.SUCCESS
-                                    latestOcr.set(CryptoHexOcrParser.parse(
-                                        hudText, capturedAtMs = capturedAtMs,
-                                        gameHudValidated = true, frameId = frameId,
-                                        requestId = request.requestId, status = status
-                                    ))
+                                    publishOcrIfCurrent(
+                                        requestGeneration,
+                                        CryptoHexOcrParser.parse(
+                                            hudText, capturedAtMs = capturedAtMs,
+                                            gameHudValidated = true, frameId = frameId,
+                                            requestId = request.requestId, status = status
+                                        ),
+                                        request
+                                    )
                                 } else {
-                                    latestOcr.set(CryptoHexOcrParser.failed(
-                                        frameId, request.requestId, capturedAtMs,
-                                        IllegalStateException("ML Kit OCR task failed")
-                                    ))
+                                    publishOcrIfCurrent(
+                                        requestGeneration,
+                                        CryptoHexOcrParser.failed(
+                                            frameId, request.requestId, capturedAtMs,
+                                            IllegalStateException("ML Kit OCR task failed")
+                                        ),
+                                        request
+                                    )
                                 }
                             }
                         } catch (error: Exception) {
                             if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration &&
                                 ocrCycleGuard.isCurrent(request)
                             ) {
-                                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
+                                publishOcrIfCurrent(
+                                    requestGeneration,
+                                    CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error),
+                                    request
+                                )
                             }
                         } finally {
                             // Resource lease releases only after both ML Kit completion listeners run.
@@ -508,7 +549,11 @@ class ScreenCaptureService : Service() {
                     }
                 } catch (error: Exception) {
                     if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration) {
-                        latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
+                        publishOcrIfCurrent(
+                            requestGeneration,
+                            CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error),
+                            request
+                        )
                     }
                     // If the first OCR task was already submitted, its completion listener
                     // retains the crops until it is safe to recycle them.
@@ -520,7 +565,11 @@ class ScreenCaptureService : Service() {
             if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration &&
                 ocrCycleGuard.isCurrent(request)
             ) {
-                latestOcr.set(CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error))
+                publishOcrIfCurrent(
+                    requestGeneration,
+                    CryptoHexOcrParser.failed(frameId, request.requestId, capturedAtMs, error),
+                    request
+                )
             }
             if (ocrCycleGuard.finish(request)) ocrInFlight.set(false)
             executor.shutdown()
@@ -584,11 +633,14 @@ class ScreenCaptureService : Service() {
                 "nativePssKb=${stats.nativePssKb} " +
                 "graphicsPssKb=${stats.graphicsPssKb ?: "unavailable"}")
         }
-        captureCancelled.set(true)
-        ocrGeneration.incrementAndGet()
+        synchronized(ocrPublicationLock) {
+            captureCancelled.set(true)
+            ocrGeneration.incrementAndGet()
+            ocrCycleGuard.cancelCycle()
+            latestOcr.set(null)
+        }
         running.set(false)
         latestFrame.set(null)
-        latestOcr.set(null)
         latestPassiveObservation.set(null)
         passiveObserver.reset()
         frameRegions.set(null)
@@ -599,7 +651,6 @@ class ScreenCaptureService : Service() {
             ocrExecutor?.shutdown()
             ocrExecutor = null
         }
-        ocrCycleGuard.cancelCycle()
         lastOcrAtMs = 0L
         lastPreviewFrameAtMs = 0L
         synchronized(previewFrameLock) {
