@@ -22,6 +22,7 @@ import android.os.Process
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
 import androidx.core.app.ServiceCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -44,6 +45,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_PASSIVE_OBSERVATION = "extra_passive_observation"
         private const val CHANNEL_ID = "screen_capture_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val TAG = "AIGameCapture"
         private const val OCR_INTERVAL_MS = 1_500L
         private const val PREVIEW_FRAME_INTERVAL_MS = 750L
         // Passive geometry extraction is CPU-heavy; cap it to one sampled frame per second.
@@ -454,6 +456,14 @@ class ScreenCaptureService : Service() {
         removeNotification: Boolean = true
     ) {
         // Emergency cancellation is the first operation: callbacks stop accepting work immediately.
+        if (passiveMode) {
+            val stats = captureDiagnostics.snapshot()
+            Log.i(TAG, "passive_capture acquired=${stats.framesAcquired} analyzed=${stats.framesAnalyzed} " +
+                "dropped=${stats.framesDropped} dropRatio=${stats.dropRatio} " +
+                "lastLatencyMs=${stats.lastAnalysisLatencyMs} maxLatencyMs=${stats.maxAnalysisLatencyMs} " +
+                "heapUsedBytes=${stats.sampledHeapUsedBytes} peakHeapUsedBytes=${stats.peakSampledHeapUsedBytes} " +
+                "heapCommittedBytes=${stats.sampledHeapCommittedBytes}")
+        }
         captureCancelled.set(true)
         ocrGeneration.incrementAndGet()
         running.set(false)
