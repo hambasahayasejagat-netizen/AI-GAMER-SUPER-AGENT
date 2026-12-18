@@ -211,7 +211,7 @@ class ScreenCaptureService : Service() {
 
         // Metadata-only passive sessions default to OCR OFF. OCR is initialized only
         // when a separate explicit intent flag enables the already-approved fixture OCR.
-        val initializeOcr = !passiveMode || passiveOcrEnabled
+        val initializeOcr = PassiveCaptureOcrPolicy.shouldInitializeRecognizer(passiveMode, passiveOcrEnabled)
         textRecognizer = if (initializeOcr) {
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         } else null
