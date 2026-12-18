@@ -3,6 +3,8 @@ package com.example.aigamebuddy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class CryptoHexPassiveFrameObserverTest {
     private fun blankFrame() = IntArray(96 * 96) { 0xff202020.toInt() }
@@ -103,5 +105,39 @@ class CryptoHexPassiveFrameObserverTest {
         val afterReset = observer.observePixels(3L, 96, 96, blankFrame())
         assertEquals(CryptoHexLatticeStatus.UNKNOWN, afterReset.status)
         assertEquals(1, observer.bufferedFrameCount())
+    }
+
+    @Test
+    fun observerWindowRemainsBoundedUnderDenseFrameArrival() {
+        val observer = CryptoHexPassiveFrameObserver()
+        repeat(120) { index ->
+            observer.observePixels(index + 1L, 96, 96, blankFrame())
+            assertTrue(observer.bufferedFrameCount() <= 3)
+        }
+        assertEquals(3, observer.bufferedFrameCount())
+    }
+
+    @Test
+    fun emergencyResetDoesNotWaitForObserverMonitorHeldByAnalysis() {
+        val observer = CryptoHexPassiveFrameObserver()
+        val lockHeld = CountDownLatch(1)
+        val releaseLock = CountDownLatch(1)
+        val analysisThread = Thread {
+            synchronized(observer) {
+                lockHeld.countDown()
+                releaseLock.await(2, TimeUnit.SECONDS)
+            }
+        }
+        analysisThread.start()
+        assertTrue(lockHeld.await(1, TimeUnit.SECONDS))
+
+        val startedAt = System.nanoTime()
+        observer.reset()
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+
+        releaseLock.countDown()
+        analysisThread.join(1_000)
+        assertTrue("Emergency reset blocked for ${elapsedMs}ms", elapsedMs < 100)
+        assertEquals(0, observer.bufferedFrameCount())
     }
 }
