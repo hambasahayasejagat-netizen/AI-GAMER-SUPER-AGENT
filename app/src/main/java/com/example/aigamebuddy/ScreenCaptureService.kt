@@ -97,6 +97,8 @@ class ScreenCaptureService : Service() {
     private var workerHandler: Handler? = null
     private var textRecognizer: TextRecognizer? = null
     private val ocrInFlight = AtomicBoolean(false)
+    private val captureCancelled = AtomicBoolean(true)
+    private val ocrGeneration = AtomicLong(0L)
     private val ocrCycleGuard = CryptoHexOcrCycleGuard()
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
@@ -165,10 +167,11 @@ class ScreenCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         releaseCapture(removeNotification = false)
+        captureCancelled.set(false)
         val metrics = resources.displayMetrics
         val width = (metrics.widthPixels / 2).coerceAtLeast(360)
         val height = (metrics.heightPixels / 2).coerceAtLeast(640)
-        // Reject impossible passive capture sizes before ImageReader allocates its buffers.
+        // Enforce the pixel budget for every capture mode before ImageReader allocates buffers.
         if (width.toLong() * height.toLong() > MAX_CAPTURE_FRAME_PIXELS) {
             passiveObserver.reset()
             releaseCapture()
@@ -191,8 +194,10 @@ class ScreenCaptureService : Service() {
         val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader = reader
         reader.setOnImageAvailableListener({ source ->
+            if (captureCancelled.get()) return@setOnImageAvailableListener
             val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
+                if (captureCancelled.get()) return@setOnImageAvailableListener
                 // Count source frames, but cap expensive passive geometry analysis.
                 // The finally block still closes every skipped Image object.
                 val now = SystemClock.elapsedRealtime()
@@ -249,6 +254,7 @@ class ScreenCaptureService : Service() {
                 ) {
                     lastOcrAtMs = now
                     val request = ocrCycleGuard.begin(frameId)
+                    val requestGeneration = ocrGeneration.get()
                     latestOcr.set(CryptoHexOcrParser.processing(frameId, request.requestId, now))
                     val scoreCrop = regions.scoreCrop(cropped)
                     val timerCrop = regions.timerCrop(cropped)
@@ -266,7 +272,8 @@ class ScreenCaptureService : Service() {
                             val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop, 0))
                             Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener {
                                 try {
-                                    if (ocrCycleGuard.isCurrent(request) && frameRegions.get() === regions) {
+                                    if (!captureCancelled.get() && ocrGeneration.get() == requestGeneration &&
+                                        ocrCycleGuard.isCurrent(request) && frameRegions.get() === regions) {
                                         try {
                                             if (scoreTask.isSuccessful && timerTask.isSuccessful) {
                                                 val hudText = "Score ${scoreTask.result.text} Timer ${timerTask.result.text}"
@@ -354,6 +361,9 @@ class ScreenCaptureService : Service() {
         stopProjection: Boolean = true,
         removeNotification: Boolean = true
     ) {
+        // Emergency cancellation is the first operation: callbacks stop accepting work immediately.
+        captureCancelled.set(true)
+        ocrGeneration.incrementAndGet()
         running.set(false)
         latestFrame.set(null)
         latestOcr.set(null)
