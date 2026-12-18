@@ -45,7 +45,7 @@ class ScreenCaptureService : Service() {
         private const val PREVIEW_FRAME_INTERVAL_MS = 750L
         // Passive geometry extraction is CPU-heavy; cap it to one sampled frame per second.
         private const val PASSIVE_ANALYSIS_INTERVAL_MS = 1_000L
-        private const val MAX_PASSIVE_FRAME_PIXELS = 4_194_304L
+        private const val MAX_CAPTURE_FRAME_PIXELS = 4_194_304L
         private val previewFrameLock = Any()
         private var latestPreviewFrame: Bitmap? = null
         private val latestFrame = AtomicReference<String?>(null)
@@ -101,6 +101,8 @@ class ScreenCaptureService : Service() {
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
     private var lastPassiveAnalysisAtMs = 0L
+    // Reused only by the serialized capture worker; never handed to async OCR/UI.
+    private var captureBitmap: Bitmap? = null
     private val passiveObserver = CryptoHexPassiveFrameObserver()
 
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -167,7 +169,7 @@ class ScreenCaptureService : Service() {
         val width = (metrics.widthPixels / 2).coerceAtLeast(360)
         val height = (metrics.heightPixels / 2).coerceAtLeast(640)
         // Reject impossible passive capture sizes before ImageReader allocates its buffers.
-        if (passiveMode && width.toLong() * height.toLong() > MAX_PASSIVE_FRAME_PIXELS) {
+        if (width.toLong() * height.toLong() > MAX_CAPTURE_FRAME_PIXELS) {
             passiveObserver.reset()
             releaseCapture()
             stopSelf()
@@ -203,17 +205,19 @@ class ScreenCaptureService : Service() {
                 val plane = image.planes[0]
                 val pixelStride = plane.pixelStride
                 val paddedWidth = (plane.rowStride / pixelStride).coerceAtLeast(width)
-                if (passiveMode && paddedWidth.toLong() * height.toLong() > MAX_PASSIVE_FRAME_PIXELS) {
-                    val rejectedFrameId = latestFrameId.incrementAndGet()
+                if (paddedWidth.toLong() * height.toLong() > MAX_CAPTURE_FRAME_PIXELS) {
                     latestPassiveObservation.set(
-                        passiveObserver.observePixels(rejectedFrameId, width, height, IntArray(0))
+                        passiveObserver.observePixels(frameId, width, height, IntArray(0))
                     )
                     return@setOnImageAvailableListener
                 }
-                val bitmap = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
+                val bitmap = captureBitmap?.takeIf {
+                    !it.isRecycled && it.width == paddedWidth && it.height == height
+                } ?: Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888).also {
+                    captureBitmap = it
+                }
                 bitmap.copyPixelsFromBuffer(plane.buffer)
                 val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
-                bitmap.recycle()
 
                 if (passiveMode) {
                     latestPassiveObservation.set(passiveObserver.observe(frameId, cropped))
@@ -361,6 +365,11 @@ class ScreenCaptureService : Service() {
         imageReader?.setOnImageAvailableListener(null, null)
         imageReader?.close()
         imageReader = null
+        val captureWorker = workerHandler
+        captureWorker?.post {
+            captureBitmap?.let { if (!it.isRecycled) it.recycle() }
+            captureBitmap = null
+        }
         workerThread?.quitSafely()
         workerThread = null
         workerHandler = null
