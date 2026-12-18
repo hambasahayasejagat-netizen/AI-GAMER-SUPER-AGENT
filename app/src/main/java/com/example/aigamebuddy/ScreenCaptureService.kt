@@ -120,6 +120,7 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
+        passiveMode = intent?.getBooleanExtra(EXTRA_PASSIVE_OBSERVATION, false) ?: false
         try {
             createNotificationChannel()
             val notification = buildNotification()
@@ -131,7 +132,6 @@ class ScreenCaptureService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
-            passiveMode = intent?.getBooleanExtra(EXTRA_PASSIVE_OBSERVATION, false) ?: false
             if (passiveMode) GameControlService.instance?.disableSelf()
             startCapture(resultCode, resultData)
         } catch (_: Exception) {
