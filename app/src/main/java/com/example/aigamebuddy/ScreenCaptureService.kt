@@ -63,7 +63,7 @@ class ScreenCaptureService : Service() {
         private val captureDiagnostics = CryptoHexCaptureDiagnostics()
         private val running = AtomicBoolean(false)
         @Volatile private var passiveMode = false
-    @Volatile private var passiveOcrEnabled = false
+        @Volatile private var passiveOcrEnabled = false
         fun getLatestFrameBase64(): String? = latestFrame.get()
         fun hasLatestFrameData(): Boolean = if (passiveMode) {
             latestPassiveObservation.get()?.frameId?.let { it > 0L } == true
@@ -409,6 +409,9 @@ class ScreenCaptureService : Service() {
                 (request == null || ocrCycleGuard.isCurrent(request))
             ) {
                 latestOcr.set(snapshot)
+            } else {
+                captureDiagnostics.onCallbackSuppressedAfterStop()
+                if (passiveMode) Log.i(TAG, "passive_callback_suppressed_after_stop generation=$generation")
             }
         }
     }
@@ -636,28 +639,8 @@ class ScreenCaptureService : Service() {
         stopProjection: Boolean = true,
         removeNotification: Boolean = true
     ) {
-        // Emergency cancellation is the first operation: callbacks stop accepting work immediately.
-        if (passiveMode) {
-            val stats = captureDiagnostics.snapshot()
-            Log.i(TAG, "passive_capture acquired=${stats.framesAcquired} analyzed=${stats.framesAnalyzed} " +
-                "dropped=${stats.framesDropped} dropRatio=${stats.dropRatio} " +
-                "lastLatencyMs=${stats.lastAnalysisLatencyMs} maxLatencyMs=${stats.maxAnalysisLatencyMs} " +
-                "heapUsedBytes=${stats.sampledHeapUsedBytes} peakHeapUsedBytes=${stats.peakSampledHeapUsedBytes} " +
-                "heapCommittedBytes=${stats.sampledHeapCommittedBytes} " +
-                "nativeHeapAllocatedBytes=${stats.nativeHeapAllocatedBytes} " +
-                "peakNativeHeapAllocatedBytes=${stats.peakNativeHeapAllocatedBytes} " +
-                "nativeHeapSizeBytes=${stats.nativeHeapSizeBytes} " +
-                "nativeHeapFreeBytes=${stats.nativeHeapFreeBytes} " +
-                "nativePssKb=${stats.nativePssKb} " +
-                "graphicsPssKb=${stats.graphicsPssKb ?: "unavailable"} " +
-                "lastFrameId=${stats.lastFrameId} lastFrameWidth=${stats.lastFrameWidth} " +
-                "lastFrameHeight=${stats.lastFrameHeight} orientation=${stats.lastFrameOrientation} " +
-                "ocrInvocationCount=${stats.ocrInvocationCount} " +
-                "callbacksSuppressedAfterStop=${stats.callbacksSuppressedAfterStop} " +
-                "passiveExceptionCount=${stats.passiveExceptionCount} " +
-                "resourceReleaseFailureCount=${stats.resourceReleaseFailureCount} " +
-                "ocrMode=${if (passiveOcrEnabled) "enabled" else "off"}")
-        }
+        // Preserve session type before teardown resets service state.
+        val wasPassiveMode = passiveMode
         synchronized(ocrPublicationLock) {
             captureCancelled.set(true)
             ocrGeneration.incrementAndGet()
@@ -686,6 +669,25 @@ class ScreenCaptureService : Service() {
         projection = null
         if (stopProjection) oldProjection?.stop()
         if (removeNotification) stopForeground(STOP_FOREGROUND_REMOVE)
+        if (wasPassiveMode) {
+            val stats = captureDiagnostics.snapshot()
+            Log.i(TAG, "passive_capture_final acquired=${stats.framesAcquired} analyzed=${stats.framesAnalyzed} " +
+                "dropped=${stats.framesDropped} dropRatio=${stats.dropRatio} " +
+                "lastLatencyMs=${stats.lastAnalysisLatencyMs} maxLatencyMs=${stats.maxAnalysisLatencyMs} " +
+                "heapUsedBytes=${stats.sampledHeapUsedBytes} peakHeapUsedBytes=${stats.peakSampledHeapUsedBytes} " +
+                "heapCommittedBytes=${stats.sampledHeapCommittedBytes} " +
+                "nativeHeapAllocatedBytes=${stats.nativeHeapAllocatedBytes} " +
+                "peakNativeHeapAllocatedBytes=${stats.peakNativeHeapAllocatedBytes} " +
+                "nativeHeapSizeBytes=${stats.nativeHeapSizeBytes} nativeHeapFreeBytes=${stats.nativeHeapFreeBytes} " +
+                "nativePssKb=${stats.nativePssKb} graphicsPssKb=${stats.graphicsPssKb ?: "unavailable"} " +
+                "lastFrameId=${stats.lastFrameId} lastFrameWidth=${stats.lastFrameWidth} " +
+                "lastFrameHeight=${stats.lastFrameHeight} orientation=${stats.lastFrameOrientation} " +
+                "ocrInvocationCount=${stats.ocrInvocationCount} " +
+                "callbacksSuppressedAfterStop=${stats.callbacksSuppressedAfterStop} " +
+                "passiveExceptionCount=${stats.passiveExceptionCount} " +
+                "resourceReleaseFailureCount=${stats.resourceReleaseFailureCount} " +
+                "ocrMode=${if (passiveOcrEnabled) "enabled" else "off"}")
+        }
     }
 
     override fun onDestroy() {
