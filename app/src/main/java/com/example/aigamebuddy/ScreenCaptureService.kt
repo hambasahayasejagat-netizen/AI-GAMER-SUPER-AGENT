@@ -43,6 +43,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val ACTION_STOP = "com.example.aigamebuddy.STOP_CAPTURE"
         const val EXTRA_PASSIVE_OBSERVATION = "extra_passive_observation"
+        const val EXTRA_PASSIVE_OCR_ENABLED = "extra_passive_ocr_enabled"
         private const val CHANNEL_ID = "screen_capture_channel"
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "AIGameCapture"
@@ -62,6 +63,7 @@ class ScreenCaptureService : Service() {
         private val captureDiagnostics = CryptoHexCaptureDiagnostics()
         private val running = AtomicBoolean(false)
         @Volatile private var passiveMode = false
+    @Volatile private var passiveOcrEnabled = false
         fun getLatestFrameBase64(): String? = latestFrame.get()
         fun hasLatestFrameData(): Boolean = if (passiveMode) {
             latestPassiveObservation.get()?.frameId?.let { it > 0L } == true
@@ -125,6 +127,7 @@ class ScreenCaptureService : Service() {
         override fun onStop() {
             releaseCapture(stopProjection = false, removeNotification = true)
             passiveMode = false
+            passiveOcrEnabled = false
             stopSelf()
         }
     }
@@ -148,6 +151,7 @@ class ScreenCaptureService : Service() {
         }
 
         passiveMode = intent?.getBooleanExtra(EXTRA_PASSIVE_OBSERVATION, false) ?: false
+        passiveOcrEnabled = !passiveMode || (intent?.getBooleanExtra(EXTRA_PASSIVE_OCR_ENABLED, false) ?: false)
         try {
             createNotificationChannel()
             val notification = buildNotification()
@@ -186,7 +190,7 @@ class ScreenCaptureService : Service() {
         }
         captureDiagnostics.reset()
         passiveFramePolicy.reset()
-        if (passiveMode) Log.i(TAG, "passive_capture_start mode=read_only")
+        if (passiveMode) Log.i(TAG, "passive_capture_start mode=${if (passiveOcrEnabled) "read_only_ocr_enabled" else "metadata_only_ocr_off"}")
         captureCancelled.set(false)
         val metrics = resources.displayMetrics
         val width = (metrics.widthPixels / 2).coerceAtLeast(360)
@@ -205,12 +209,15 @@ class ScreenCaptureService : Service() {
         projection = activeProjection
         activeProjection.registerCallback(projectionCallback, Handler(mainLooper))
 
-        // Passive mode also uses the bundled offline recognizer, but only for the
-        // owner-approved fixed Score/Timer ROIs. No full-frame OCR is permitted.
-        textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        ocrExecutor = Executors.newSingleThreadExecutor { runnable ->
+        // Metadata-only passive sessions default to OCR OFF. OCR is initialized only
+        // when a separate explicit intent flag enables the already-approved fixture OCR.
+        val initializeOcr = !passiveMode || passiveOcrEnabled
+        textRecognizer = if (initializeOcr) {
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        } else null
+        ocrExecutor = if (initializeOcr) Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "AIGameOcrWorker").apply { priority = Thread.NORM_PRIORITY }
-        }
+        } else null
 
         val captureSlot = CaptureBitmapSlot()
         val thread = HandlerThread("AIGameFrameReader", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
@@ -289,7 +296,7 @@ class ScreenCaptureService : Service() {
                         Log.w(TAG, "passive_memory_sample_failed", error)
                     }
                     val recognizer = textRecognizer
-                    if (recognizer != null &&
+                    if (passiveOcrEnabled && recognizer != null &&
                         CryptoHexApprovedHudRoi.isValidFor(cropped.width, cropped.height) &&
                         now - lastOcrAtMs >= PASSIVE_OCR_INTERVAL_MS &&
                         ocrInFlight.compareAndSet(false, true)
@@ -302,7 +309,7 @@ class ScreenCaptureService : Service() {
                         pendingCrop = null
                     } else {
                         // Dimension mismatch is fail-closed: no scaling and no OCR.
-                        if (recognizer != null &&
+                        if (passiveOcrEnabled && recognizer != null &&
                             !CryptoHexApprovedHudRoi.isValidFor(cropped.width, cropped.height)
                         ) {
                             publishOcrIfCurrent(
