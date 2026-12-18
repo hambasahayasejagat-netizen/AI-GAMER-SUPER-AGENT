@@ -11,8 +11,8 @@ operation.
 
 Create a fine-grained Personal Access Token restricted to this repository with:
 
-- Repository permissions: **Administration — Read-only**
-- No Contents, Actions, Secrets, Workflows, or Administration write permission.
+- Repository permissions: **Actions — Read-only**
+- No Contents, Administration, Secrets, or Workflows permission.
 - Set a short expiration and revoke the token when the audit is complete.
 
 The token must never be pasted into ChatGPT, committed to Git, placed in shell
