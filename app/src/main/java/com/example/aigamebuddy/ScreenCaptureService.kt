@@ -42,6 +42,7 @@ class ScreenCaptureService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val OCR_INTERVAL_MS = 1_500L
         private const val PREVIEW_FRAME_INTERVAL_MS = 750L
+        private const val MAX_PASSIVE_FRAME_PIXELS = 4_194_304L
         private val previewFrameLock = Any()
         private var latestPreviewFrame: Bitmap? = null
         private val latestFrame = AtomicReference<String?>(null)
@@ -156,6 +157,13 @@ class ScreenCaptureService : Service() {
         val metrics = resources.displayMetrics
         val width = (metrics.widthPixels / 2).coerceAtLeast(360)
         val height = (metrics.heightPixels / 2).coerceAtLeast(640)
+        // Reject impossible passive capture sizes before ImageReader allocates its buffers.
+        if (passiveMode && width.toLong() * height.toLong() > MAX_PASSIVE_FRAME_PIXELS) {
+            passiveObserver.reset()
+            releaseCapture()
+            stopSelf()
+            return
+        }
         // Restore only a previously validated calibration matching this exact capture size.
         frameRegions.set(if (passiveMode) null else CryptoHexCalibrationStore.load(applicationContext, width, height))
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -177,6 +185,13 @@ class ScreenCaptureService : Service() {
                 val plane = image.planes[0]
                 val pixelStride = plane.pixelStride
                 val paddedWidth = (plane.rowStride / pixelStride).coerceAtLeast(width)
+                if (passiveMode && paddedWidth.toLong() * height.toLong() > MAX_PASSIVE_FRAME_PIXELS) {
+                    val rejectedFrameId = latestFrameId.incrementAndGet()
+                    latestPassiveObservation.set(
+                        passiveObserver.observePixels(rejectedFrameId, width, height, IntArray(0))
+                    )
+                    return@setOnImageAvailableListener
+                }
                 val bitmap = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
                 bitmap.copyPixelsFromBuffer(plane.buffer)
                 val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
