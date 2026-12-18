@@ -184,7 +184,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
-        releaseCapture(removeNotification = false)
+        releaseCapture(removeNotification = false, emitFinalDiagnostics = false)
         captureResources = CaptureResourceRegistry { name, error ->
             captureDiagnostics.onResourceReleaseFailure()
             Log.w(TAG, "Capture resource release failed: $name", error)
@@ -639,7 +639,8 @@ class ScreenCaptureService : Service() {
 
     private fun releaseCapture(
         stopProjection: Boolean = true,
-        removeNotification: Boolean = true
+        removeNotification: Boolean = true,
+        emitFinalDiagnostics: Boolean = true
     ) {
         // Preserve session type before teardown resets service state.
         val wasPassiveMode = passiveMode
@@ -671,7 +672,7 @@ class ScreenCaptureService : Service() {
         projection = null
         if (stopProjection) oldProjection?.stop()
         if (removeNotification) stopForeground(STOP_FOREGROUND_REMOVE)
-        if (wasPassiveMode) {
+        if (wasPassiveMode && emitFinalDiagnostics) {
             val stats = captureDiagnostics.snapshot()
             Log.i(TAG, "passive_capture_final acquired=${stats.framesAcquired} analyzed=${stats.framesAnalyzed} " +
                 "dropped=${stats.framesDropped} dropRatio=${stats.dropRatio} " +
