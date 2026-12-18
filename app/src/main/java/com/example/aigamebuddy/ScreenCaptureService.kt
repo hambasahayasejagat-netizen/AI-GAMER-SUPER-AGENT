@@ -46,7 +46,7 @@ class ScreenCaptureService : Service() {
         private var latestPreviewFrame: Bitmap? = null
         private val latestFrame = AtomicReference<String?>(null)
         private val latestOcr = AtomicReference<CryptoHexOcrSnapshot?>(null)
-        private val latestPassiveObservation = AtomicReference<CryptoHexLatticeResult?>(null)
+        private val latestPassiveObservation = AtomicReference<CryptoHexPassiveObservationSnapshot?>(null)
         private val latestFrameId = AtomicLong(0L)
         private val frameRegions = AtomicReference<CryptoHexFrameRegions?>(null)
         private val running = AtomicBoolean(false)
@@ -65,7 +65,7 @@ class ScreenCaptureService : Service() {
             }
         }
         fun getLatestOcrSnapshot(): CryptoHexOcrSnapshot? = latestOcr.get()
-        fun getLatestPassiveObservation(): CryptoHexLatticeResult? = latestPassiveObservation.get()
+        fun getLatestPassiveObservation(): CryptoHexPassiveObservationSnapshot? = latestPassiveObservation.get()
         fun isPassiveObservationMode(): Boolean = passiveMode
         fun getLatestFrameId(): Long = latestFrameId.get()
         fun hasCryptoHexFrameRegions(): Boolean = frameRegions.get() != null
@@ -309,7 +309,7 @@ class ScreenCaptureService : Service() {
             Notification.Builder(this)
         }
         return builder.setContentTitle("AI Gamer Agent aktif")
-            .setContentText("Pengamatan layar dan OCR offline sedang berjalan")
+            .setContentText(if (passiveMode) "Observasi pasif baca-saja sedang berjalan" else "Pengamatan layar dan OCR offline sedang berjalan")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setOngoing(true)
             .build()
