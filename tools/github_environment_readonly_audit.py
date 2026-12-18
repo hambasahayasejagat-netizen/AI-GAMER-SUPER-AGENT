@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only GitHub Environment audit bridge.
 
-Requires a fine-grained PAT with repository Administration: read.
+Requires a fine-grained PAT with repository Actions: read.
 This script performs exactly one GET request and never changes repository settings.
 """
 from __future__ import annotations
