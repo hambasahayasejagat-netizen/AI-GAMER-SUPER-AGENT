@@ -88,4 +88,20 @@ class CryptoHexPassiveFrameObserverTest {
         observer.observePixels(6L, 96, 96, blankFrame())
         assertEquals(3, observer.bufferedFrameCount())
     }
+
+    @Test
+    fun emergencyResetInvalidatesWindowWithoutWaitingForAnalysisLock() {
+        val observer = CryptoHexPassiveFrameObserver()
+        observer.observePixels(1L, 96, 96, blankFrame())
+        observer.observePixels(2L, 96, 96, blankFrame())
+        assertEquals(2, observer.bufferedFrameCount())
+
+        // reset() is lock-free and the next read applies the epoch reset.
+        observer.reset()
+
+        assertEquals(0, observer.bufferedFrameCount())
+        val afterReset = observer.observePixels(3L, 96, 96, blankFrame())
+        assertEquals(CryptoHexLatticeStatus.UNKNOWN, afterReset.status)
+        assertEquals(1, observer.bufferedFrameCount())
+    }
 }
