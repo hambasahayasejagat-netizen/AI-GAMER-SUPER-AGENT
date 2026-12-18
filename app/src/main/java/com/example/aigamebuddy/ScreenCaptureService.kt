@@ -1,0 +1,306 @@
+package com.example.aigamebuddy
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.SystemClock
+import android.util.Base64
+import androidx.core.app.ServiceCompat
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.android.gms.tasks.Tasks
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+class ScreenCaptureService : Service() {
+    companion object {
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_RESULT_DATA = "extra_result_data"
+        const val ACTION_STOP = "com.example.aigamebuddy.STOP_CAPTURE"
+        private const val CHANNEL_ID = "screen_capture_channel"
+        private const val NOTIFICATION_ID = 1001
+        private const val OCR_INTERVAL_MS = 1_500L
+        private const val PREVIEW_FRAME_INTERVAL_MS = 750L
+        private val previewFrameLock = Any()
+        private var latestPreviewFrame: Bitmap? = null
+        private val latestFrame = AtomicReference<String?>(null)
+        private val latestOcr = AtomicReference<CryptoHexOcrSnapshot?>(null)
+        private val frameRegions = AtomicReference<CryptoHexFrameRegions?>(null)
+        private val running = AtomicBoolean(false)
+        fun getLatestFrameBase64(): String? = latestFrame.get()
+        /**
+         * Returns an owned copy. Callers may crop/recycle it without racing the
+         * capture worker, which retains and replaces its own immutable snapshot.
+         */
+        fun getLatestFrameBitmapCopy(): Bitmap? = synchronized(previewFrameLock) {
+            val frame = latestPreviewFrame
+            if (frame == null || frame.isRecycled || frame.width <= 0 || frame.height <= 0) {
+                null
+            } else {
+                frame.copy(Bitmap.Config.ARGB_8888, false)
+            }
+        }
+        fun getLatestOcrSnapshot(): CryptoHexOcrSnapshot? = latestOcr.get()
+        fun setCryptoHexFrameRegions(regions: CryptoHexFrameRegions?) { frameRegions.set(regions) }
+        fun isRunning(): Boolean = running.get()
+    }
+
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var workerThread: HandlerThread? = null
+    private var workerHandler: Handler? = null
+    private var textRecognizer: TextRecognizer? = null
+    private val ocrInFlight = AtomicBoolean(false)
+    private var lastOcrAtMs = 0L
+    private var lastPreviewFrameAtMs = 0L
+
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            releaseCapture(stopProjection = false, removeNotification = true)
+            stopSelf()
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            releaseCapture()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            ?: Activity.RESULT_CANCELED
+        val resultData = readResultData(intent)
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        try {
+            createNotificationChannel()
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this, NOTIFICATION_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            startCapture(resultCode, resultData)
+        } catch (_: Exception) {
+            releaseCapture()
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readResultData(intent: Intent?): Intent? {
+        if (intent == null) return null
+        return if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+    }
+
+    private fun startCapture(resultCode: Int, resultData: Intent) {
+        releaseCapture(removeNotification = false)
+        val metrics = resources.displayMetrics
+        val width = (metrics.widthPixels / 2).coerceAtLeast(360)
+        val height = (metrics.heightPixels / 2).coerceAtLeast(640)
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val activeProjection = manager.getMediaProjection(resultCode, resultData)
+        projection = activeProjection
+        activeProjection.registerCallback(projectionCallback, Handler(mainLooper))
+
+        textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+        val thread = HandlerThread("AIGameFrameReader").apply { start() }
+        workerThread = thread
+        workerHandler = Handler(thread.looper)
+
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        imageReader = reader
+        reader.setOnImageAvailableListener({ source ->
+            val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+            try {
+                val plane = image.planes[0]
+                val pixelStride = plane.pixelStride
+                val paddedWidth = (plane.rowStride / pixelStride).coerceAtLeast(width)
+                val bitmap = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
+                bitmap.copyPixelsFromBuffer(plane.buffer)
+                val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
+                bitmap.recycle()
+
+                val jpeg = ByteArrayOutputStream().use { output ->
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 55, output)
+                    output.toByteArray()
+                }
+                latestFrame.set(Base64.encodeToString(jpeg, Base64.NO_WRAP))
+
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastPreviewFrameAtMs >= PREVIEW_FRAME_INTERVAL_MS) {
+                    val snapshot = cropped.copy(Bitmap.Config.ARGB_8888, false)
+                    if (snapshot != null) {
+                        synchronized(previewFrameLock) {
+                            val previous = latestPreviewFrame
+                            latestPreviewFrame = snapshot
+                            if (previous != null && !previous.isRecycled) previous.recycle()
+                        }
+                        lastPreviewFrameAtMs = now
+                    }
+                }
+                val recognizer = textRecognizer
+                val regions = frameRegions.get()
+                if (recognizer != null && regions != null &&
+                    regions.isValidFor(cropped.width, cropped.height) &&
+                    now - lastOcrAtMs >= OCR_INTERVAL_MS &&
+                    ocrInFlight.compareAndSet(false, true)
+                ) {
+                    lastOcrAtMs = now
+                    val scoreCrop = regions.scoreCrop(cropped)
+                    val timerCrop = regions.timerCrop(cropped)
+                    if (scoreCrop == null || timerCrop == null) {
+                        scoreCrop?.recycle()
+                        timerCrop?.recycle()
+                        cropped.recycle()
+                        latestOcr.set(CryptoHexOcrParser.parse(""))
+                        ocrInFlight.set(false)
+                    } else {
+                        try {
+                            val scoreTask = recognizer.process(InputImage.fromBitmap(scoreCrop, 0))
+                            val timerTask = recognizer.process(InputImage.fromBitmap(timerCrop, 0))
+                            Tasks.whenAllComplete(scoreTask, timerTask).addOnCompleteListener {
+                                try {
+                                    if (scoreTask.isSuccessful && timerTask.isSuccessful) {
+                                        val hudText = "Score ${scoreTask.result.text} Timer ${timerTask.result.text}"
+                                        // Board geometry is not yet detected, so GAMEPLAY remains unconfirmed.
+                                        latestOcr.set(
+                                            CryptoHexOcrParser.parse(
+                                                hudText,
+                                                gameHudValidated = true,
+                                                boardStructureConfirmed = false
+                                            )
+                                        )
+                                    } else {
+                                        latestOcr.set(CryptoHexOcrParser.parse(""))
+                                    }
+                                } catch (_: Exception) {
+                                    latestOcr.set(CryptoHexOcrParser.parse(""))
+                                } finally {
+                                    if (!scoreCrop.isRecycled) scoreCrop.recycle()
+                                    if (!timerCrop.isRecycled) timerCrop.recycle()
+                                    if (!cropped.isRecycled) cropped.recycle()
+                                    ocrInFlight.set(false)
+                                }
+                            }
+                        } catch (_: Exception) {
+                            if (!scoreCrop.isRecycled) scoreCrop.recycle()
+                            if (!timerCrop.isRecycled) timerCrop.recycle()
+                            if (!cropped.isRecycled) cropped.recycle()
+                            latestOcr.set(CryptoHexOcrParser.parse(""))
+                            ocrInFlight.set(false)
+                        }
+                    }
+                } else {
+                    // Without an explicit device calibration, never OCR the full screen.
+                    cropped.recycle()
+                    if (regions == null) latestOcr.set(CryptoHexOcrParser.parse(""))
+                }
+            } catch (_: Exception) {
+                // Lewati frame yang gagal diproses.
+            } finally {
+                image.close()
+            }
+        }, workerHandler)
+
+        virtualDisplay = activeProjection.createVirtualDisplay(
+            "AIGamerScreen", width, height, metrics.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface, null, workerHandler
+        )
+        running.set(true)
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "AI Gamer Screen Capture", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder.setContentTitle("AI Gamer Agent aktif")
+            .setContentText("Pengamatan layar dan OCR offline sedang berjalan")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun releaseCapture(
+        stopProjection: Boolean = true,
+        removeNotification: Boolean = true
+    ) {
+        running.set(false)
+        latestFrame.set(null)
+        latestOcr.set(null)
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.setOnImageAvailableListener(null, null)
+        imageReader?.close()
+        imageReader = null
+        workerThread?.quitSafely()
+        workerThread = null
+        workerHandler = null
+        textRecognizer?.close()
+        textRecognizer = null
+        ocrInFlight.set(false)
+        lastOcrAtMs = 0L
+        lastPreviewFrameAtMs = 0L
+        synchronized(previewFrameLock) {
+            latestPreviewFrame?.let { if (!it.isRecycled) it.recycle() }
+            latestPreviewFrame = null
+        }
+        val oldProjection = projection
+        projection = null
+        if (stopProjection) oldProjection?.stop()
+        if (removeNotification) stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    override fun onDestroy() {
+        releaseCapture()
+        super.onDestroy()
+    }
+
+}

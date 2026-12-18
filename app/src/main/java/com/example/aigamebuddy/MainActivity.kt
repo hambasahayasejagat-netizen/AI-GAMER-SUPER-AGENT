@@ -1,0 +1,430 @@
+package com.example.aigamebuddy
+
+import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    private lateinit var projectionManager: MediaProjectionManager
+    private var onVoiceCommand: ((String) -> Unit)? = null
+
+    private val projectionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                val captureIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                    putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                    putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(captureIntent)
+                else startService(captureIntent)
+                Toast.makeText(this, "Izin tangkap layar diberikan.", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Izin tangkap layar dibatalkan.", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+    private val speechLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                val spoken = result.data
+                    ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()
+                if (!spoken.isNullOrBlank()) onVoiceCommand?.invoke(spoken)
+            }
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        projectionManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+
+        setContent {
+            MaterialTheme {
+                var command by remember { mutableStateOf("Amati permainan dan sarankan strategi terbaik.") }
+                var autoPlay by remember { mutableStateOf(false) }
+                var refresh by remember { mutableIntStateOf(0) }
+
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(750)
+                        refresh++
+                    }
+                }
+
+                onVoiceCommand = { spoken ->
+                    command = spoken
+                    handleCommand(spoken) { autoPlay = it }
+                    refresh++
+                }
+
+                Surface(Modifier.fillMaxSize()) {
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("AI Gamer Agent", style = MaterialTheme.typography.headlineSmall)
+                        Text("Pengamatan layar: ${if (ScreenCaptureService.isRunning()) "Aktif" else "Nonaktif"}")
+                        Text("Kontrol sentuh: ${if (GameControlService.instance != null) "Terhubung" else "Belum terhubung"}")
+                        Text(
+                            "Autopilot: " + if (autoPlay) "AKTIF" else
+                                if (GameControlService.AI_DECISION_ENGINE_READY) "NONAKTIF" else "DIKUNCI — engine AI belum terhubung"
+                        )
+                        Text("Penyegaran status: $refresh")
+
+                        if (GameControlService.instance == null) {
+                            OutlinedButton(
+                                onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Buka Pengaturan Aksesibilitas") }
+                        }
+
+                        Button(
+                            onClick = {
+                                projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Aktifkan Pengamatan Layar") }
+
+                        OutlinedTextField(
+                            value = command,
+                            onValueChange = { command = it },
+                            label = { Text("Perintah / tujuan bermain") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { launchSpeech() },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Perintah Suara") }
+
+                            Button(
+                                enabled = autoPlay || GameControlService.AI_DECISION_ENGINE_READY,
+                                onClick = {
+                                    if (autoPlay) {
+                                        GameControlService.instance?.stopAutoPlay()
+                                        autoPlay = false
+                                    } else {
+                                        val service = GameControlService.instance
+                                        if (service == null || !ScreenCaptureService.isRunning()) {
+                                            Toast.makeText(this@MainActivity, "Aktifkan aksesibilitas dan pengamatan layar terlebih dahulu.", Toast.LENGTH_LONG).show()
+                                        } else {
+                                            service.setAutoPlay(true, command)
+                                            autoPlay = service.isAutoPlayEnabled()
+                                        }
+                                    }
+                                    refresh++
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    if (autoPlay) "Hentikan AI" else
+                                        if (GameControlService.AI_DECISION_ENGINE_READY) "Ambil Alih" else "AI Belum Siap"
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                handleCommand(command) { autoPlay = it }
+                                refresh++
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Kirim Perintah") }
+
+                        OutlinedButton(
+                            onClick = {
+                                GameControlService.instance?.stopAutoPlay()
+                                stopService(Intent(this@MainActivity, ScreenCaptureService::class.java))
+                                autoPlay = false
+                                refresh++
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("STOP DARURAT") }
+
+                        OutlinedButton(
+                            onClick = {
+                                val frame = ScreenCaptureService.getLatestFrameBase64()
+                                val report = buildString {
+                                    appendLine("AI GAMER AGENT - LAPORAN DIAGNOSTIK")
+                                    appendLine("Waktu: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())}")
+                                    appendLine("Pengamatan layar berjalan: ${ScreenCaptureService.isRunning()}")
+                                    appendLine("Frame tersedia: ${frame != null}")
+                                    appendLine("Ukuran frame terakhir (Base64 chars): ${frame?.length ?: 0}")
+                                    val ocr = ScreenCaptureService.getLatestOcrSnapshot()
+                                    appendLine("OCR offline tersedia: ${ocr != null}")
+                                    appendLine("Tipe layar OCR: ${ocr?.screenDetection?.screenType ?: "BELUM TERBACA"}")
+                                    appendLine("Timer OCR (detik): ${ocr?.screenDetection?.timerSeconds ?: "?"}")
+                                    appendLine("Skor OCR: ${ocr?.screenDetection?.score ?: "?"}")
+                                    appendLine("Teks OCR: ${ocr?.text?.take(500) ?: "Belum ada hasil"}")
+                                    appendLine("Accessibility terhubung: ${GameControlService.instance != null}")
+                                    appendLine("Autopilot aktif: ${GameControlService.instance?.isAutoPlayEnabled() == true}")
+                                    appendLine("Perintah terakhir: $command")
+                                    appendLine("Memori sesi:")
+                                    appendLine(ExperienceMemory.recentSummary())
+                                    appendLine("Catatan: laporan ini tidak menyertakan gambar layar atau API key.")
+                                }
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Laporan Diagnostik AI Gamer")
+                                    putExtra(Intent.EXTRA_TEXT, report)
+                                }
+                                startActivity(Intent.createChooser(shareIntent, "Kirim laporan ke ChatGPT"))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Kirim Laporan Pengujian") }
+
+                        Text("Memori sesi: ${ExperienceMemory.recentSummary()}")
+
+                        CalibrationDraftPanel()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun launchSpeech() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.forLanguageTag("id-ID"))
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Ucapkan perintah permainan")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Pengenalan suara tidak tersedia.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun handleCommand(text: String, setAutoPlay: (Boolean) -> Unit) {
+        val service = GameControlService.instance
+        val normalized = text.lowercase(Locale.ROOT)
+        when {
+            listOf("berhenti", "stop", "hentikan", "ambil kembali").any { normalized.contains(it) } -> {
+                service?.stopAutoPlay()
+                setAutoPlay(false)
+            }
+            listOf("ambil alih", "gantikan", "mainkan").any { normalized.contains(it) } -> {
+                if (service == null || !ScreenCaptureService.isRunning()) {
+                    Toast.makeText(this, "Aktifkan aksesibilitas dan pengamatan layar terlebih dahulu.", Toast.LENGTH_LONG).show()
+                    setAutoPlay(false)
+                } else {
+                    service.setAutoPlay(true, text)
+                    setAutoPlay(service.isAutoPlayEnabled())
+                }
+            }
+            else -> {
+                service?.setAutoPlay(service.isAutoPlayEnabled(), text)
+                Toast.makeText(this, "Instruksi disimpan.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
+
+
+/**
+ * UI-only calibration draft. It deliberately has no persistence, frame-region
+ * setter, or gesture/control connection until live-frame previews and the
+ * complete validator are implemented and tested.
+ */
+@Composable
+private fun CalibrationDraftPanel() {
+    val bounds = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    var preview by remember { mutableStateOf(FiveCropPreviewState()) }
+    var frameAvailable by remember { mutableStateOf(false) }
+    var validationStatus by remember { mutableStateOf("BELUM DIKALIBRASI") }
+    var validationReason by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val frame = ScreenCaptureService.getLatestFrameBitmapCopy()
+            frameAvailable = frame != null
+            if (frame == null) {
+                preview = FiveCropPreviewState()
+                validationStatus = "MENUNGGU FRAME"
+                validationReason = null
+            } else {
+                val values = bounds.toMap()
+                val width = frame.width
+                val height = frame.height
+                fun rect(title: String): NormalizedRect? {
+                    fun value(edge: String) = values["${title}.${edge}"]?.trim()?.toFloatOrNull()
+                    val l=value("left"); val t=value("top"); val r=value("right"); val b=value("bottom")
+                    return if (l != null && t != null && r != null && b != null) NormalizedRect(l,t,r,b) else null
+                }
+                val zoneTitles = mapOf(
+                    CalibrationForbiddenZone.ANDROID_STATUS_BAR to "Status bar Android",
+                    CalibrationForbiddenZone.CHROME_ADDRESS_BAR to "Chrome / address bar",
+                    CalibrationForbiddenZone.AI_GAMER_INTERFACE to "Antarmuka AI Gamer",
+                    CalibrationForbiddenZone.FLOATING_OVERLAY to "Floating overlay",
+                    CalibrationForbiddenZone.AD_BANNER to "Banner iklan (mis. BC.GAME)",
+                    CalibrationForbiddenZone.ANDROID_BOTTOM_NAVIGATION to "Navigasi bawah Android"
+                )
+                val draft = CalibrationDraftState(
+                    frameWidth=width, frameHeight=height,
+                    gameViewportNorm=rect("Viewport permainan"),
+                    scoreHudNorm=rect("Area skor"), timerHudNorm=rect("Area timer"),
+                    boardNorm=rect("Area pencarian papan"),
+                    aggregateSlotsNorm=rect("Area gabungan tiga slot"),
+                    slots=listOf(
+                        SlotBoundsInput(0,rect("Slot tile kiri")),
+                        SlotBoundsInput(1,rect("Slot tile tengah")),
+                        SlotBoundsInput(2,rect("Slot tile kanan"))
+                    ),
+                    forbiddenZones=zoneTitles.mapValues { (_, title) -> rect(title) }
+                )
+                val validation=CalibrationDraftValidator.validate(draft,width,height)
+                validationStatus=when(validation.status) {
+                    CalibrationUiStatus.UNCONFIGURED -> "BELUM LENGKAP"
+                    CalibrationUiStatus.VALID -> "VALID — PREVIEW SAJA"
+                    CalibrationUiStatus.REJECTED -> "DITOLAK"
+                }
+                validationReason=validation.rejectionReason
+                val regions=if(validation.canSave) CryptoHexFrameRegions(
+                    gameViewport=draft.gameViewportNorm!!, scoreHud=draft.scoreHudNorm!!,
+                    timerHud=draft.timerHudNorm!!, boardSearch=draft.boardNorm!!,
+                    bottomSlotsSearch=draft.aggregateSlotsNorm!!,
+                    leftTileSlot=draft.slots[0].boundsNorm!!,
+                    middleTileSlot=draft.slots[1].boundsNorm!!,
+                    rightTileSlot=draft.slots[2].boundsNorm!!,
+                    forbiddenZones=draft.forbiddenZones.values.filterNotNull().toList(),
+                    calibrationId="preview-only", calibratedFrameWidth=width, calibratedFrameHeight=height
+                ) else null
+
+                val next=withContext(Dispatchers.Default) {
+                    try {
+                        val crops=CryptoHexCropPreviewFactory.create(frame,regions)
+                        if(crops==null) FiveCropPreviewState(hasLiveFrame=true, slotCrops=listOf(null,null,null))
+                        else try {
+                            FiveCropPreviewState(
+                                hasLiveFrame=true,
+                                scoreCrop=crops.score.toComposeImageBitmap(),
+                                timerCrop=crops.timer.toComposeImageBitmap(),
+                                slotCrops=crops.slots.map { it.toComposeImageBitmap() }
+                            )
+                        } finally { crops.recycle() }
+                    } finally { if(!frame.isRecycled) frame.recycle() }
+                }
+                // Compose receives independent immutable pixel copies, not recyclable Android Bitmaps.
+                preview=next
+            }
+            delay(750)
+        }
+    }
+
+    Text("Panel Kalibrasi Crypto Hex",style=MaterialTheme.typography.titleLarge)
+    Text("Draf UI saja. Preview memakai dimensi frame MediaProjection aktual; tidak ada koordinat bawaan atau screenshot referensi.",style=MaterialTheme.typography.bodySmall)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text("Status: $validationStatus",style=MaterialTheme.typography.titleMedium)
+            Text(when {
+                !frameAvailable -> "Frame aktual belum tersedia. Aktifkan pengamatan layar."
+                preview.scoreCrop!=null -> "Lima crop dibuat dari satu snapshot frame yang sama."
+                else -> "Frame aktual tersedia; lima crop menunggu semua batas region valid."
+            })
+            validationReason?.let { Text("Alasan: $it",color=MaterialTheme.colorScheme.error) }
+        }
+    }
+    Text("Batas region (koordinat ternormalisasi 0–1)",style=MaterialTheme.typography.titleMedium)
+    CalibrationBoundsDraft("Viewport permainan",bounds)
+    CalibrationBoundsDraft("Area skor",bounds)
+    CalibrationBoundsDraft("Area timer",bounds)
+    CalibrationBoundsDraft("Area pencarian papan",bounds)
+    CalibrationBoundsDraft("Area gabungan tiga slot",bounds)
+    CalibrationBoundsDraft("Slot tile kiri",bounds)
+    CalibrationBoundsDraft("Slot tile tengah",bounds)
+    CalibrationBoundsDraft("Slot tile kanan",bounds)
+    Text("Zona terlarang — setiap batas wajib dipetakan",style=MaterialTheme.typography.titleMedium)
+    CalibrationBoundsDraft("Status bar Android",bounds)
+    CalibrationBoundsDraft("Chrome / address bar",bounds)
+    CalibrationBoundsDraft("Antarmuka AI Gamer",bounds)
+    CalibrationBoundsDraft("Floating overlay",bounds)
+    CalibrationBoundsDraft("Banner iklan (mis. BC.GAME)",bounds)
+    CalibrationBoundsDraft("Navigasi bawah Android",bounds)
+    FiveCropPreviewSection(preview)
+    OutlinedButton(onClick={ /* Preview-only stage. */ },enabled=false,modifier=Modifier.fillMaxWidth()) {
+        Text("Simpan kalibrasi — belum tersedia")
+    }
+    Text("Tidak memanggil setCryptoHexFrameRegions, tidak menyimpan kalibrasi, dan tidak menjalankan gesture/drag. Autopilot tetap terkunci.",style=MaterialTheme.typography.bodySmall)
+}
+
+private data class FiveCropPreviewState(
+    val hasLiveFrame:Boolean=false,
+    val scoreCrop:ImageBitmap?=null,
+    val timerCrop:ImageBitmap?=null,
+    val slotCrops: List<ImageBitmap?> = listOf(null, null, null)
+)
+
+private fun android.graphics.Bitmap.toComposeImageBitmap(): ImageBitmap {
+    require(!isRecycled && width > 0 && height > 0)
+    // Give Compose a distinct backing Bitmap. The temporary crop can then be recycled safely.
+    val composeOwnedCopy = copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+        ?: error("Unable to copy crop bitmap for Compose preview")
+    return composeOwnedCopy.asImageBitmap()
+}
+
+@Composable
+private fun FiveCropPreviewSection(state:FiveCropPreviewState) {
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Text(if(state.hasLiveFrame) "Pratinjau Crop Frame Aktual" else "Pratinjau Crop (Menunggu Frame Aktual / Placeholder)",style=MaterialTheme.typography.titleSmall)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            CropSlotCard("HUD Skor",state.scoreCrop,64.dp,Modifier.weight(1f))
+            CropSlotCard("HUD Timer",state.timerCrop,64.dp,Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            for(i in 0..2) CropSlotCard("Slot ${i+1}",state.slotCrops.getOrNull(i),76.dp,Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun CropSlotCard(title:String,bitmap:ImageBitmap?,height:androidx.compose.ui.unit.Dp,modifier:Modifier=Modifier) {
+    Column(modifier,verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Text(title,style=MaterialTheme.typography.labelMedium)
+        Card(Modifier.fillMaxWidth().height(height)) {
+            Box(Modifier.fillMaxSize(),contentAlignment=androidx.compose.ui.Alignment.Center) {
+                if(bitmap!=null) Image(bitmap=bitmap,contentDescription=title,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())
+                else Text("Placeholder",style=MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalibrationBoundsDraft(title:String,values:androidx.compose.runtime.snapshots.SnapshotStateMap<String,String>) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text(title,style=MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(value=values["${title}.left"]?:"",onValueChange={values["${title}.left"]=it},label={Text("Kiri")},modifier=Modifier.weight(1f),singleLine=true)
+                OutlinedTextField(value=values["${title}.top"]?:"",onValueChange={values["${title}.top"]=it},label={Text("Atas")},modifier=Modifier.weight(1f),singleLine=true)
+            }
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(value=values["${title}.right"]?:"",onValueChange={values["${title}.right"]=it},label={Text("Kanan")},modifier=Modifier.weight(1f),singleLine=true)
+                OutlinedTextField(value=values["${title}.bottom"]?:"",onValueChange={values["${title}.bottom"]=it},label={Text("Bawah")},modifier=Modifier.weight(1f),singleLine=true)
+            }
+        }
+    }
+}

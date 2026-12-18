@@ -1,0 +1,108 @@
+package com.example.aigamebuddy
+
+enum class CalibrationUiStatus { UNCONFIGURED, VALID, REJECTED }
+
+enum class CalibrationForbiddenZone {
+    ANDROID_STATUS_BAR,
+    CHROME_ADDRESS_BAR,
+    AI_GAMER_INTERFACE,
+    FLOATING_OVERLAY,
+    AD_BANNER,
+    ANDROID_BOTTOM_NAVIGATION
+}
+
+data class SlotBoundsInput(
+    val slotIndex: Int,
+    val boundsNorm: NormalizedRect?
+)
+
+data class CalibrationDraftState(
+    val frameWidth: Int = 0,
+    val frameHeight: Int = 0,
+    val gameViewportNorm: NormalizedRect? = null,
+    val scoreHudNorm: NormalizedRect? = null,
+    val timerHudNorm: NormalizedRect? = null,
+    val boardNorm: NormalizedRect? = null,
+    val aggregateSlotsNorm: NormalizedRect? = null,
+    val slots: List<SlotBoundsInput> = listOf(
+        SlotBoundsInput(0, null),
+        SlotBoundsInput(1, null),
+        SlotBoundsInput(2, null)
+    ),
+    val forbiddenZones: Map<CalibrationForbiddenZone, NormalizedRect?> =
+        CalibrationForbiddenZone.values().associateWith { null }
+)
+
+data class CalibrationValidationResult(
+    val status: CalibrationUiStatus,
+    val rejectionReason: String? = null
+) {
+    val canSave: Boolean get() = status == CalibrationUiStatus.VALID
+}
+
+object CalibrationDraftValidator {
+    fun validate(
+        draft: CalibrationDraftState,
+        activeFrameWidth: Int?,
+        activeFrameHeight: Int?
+    ): CalibrationValidationResult {
+        fun unconfigured() = CalibrationValidationResult(CalibrationUiStatus.UNCONFIGURED)
+        fun rejected(reason: String) =
+            CalibrationValidationResult(CalibrationUiStatus.REJECTED, reason)
+
+        if (draft.frameWidth <= 0 || draft.frameHeight <= 0 ||
+            draft.gameViewportNorm == null || draft.scoreHudNorm == null ||
+            draft.timerHudNorm == null || draft.boardNorm == null ||
+            draft.aggregateSlotsNorm == null ||
+            draft.slots.size != 3 || draft.slots.any { it.boundsNorm == null } ||
+            CalibrationForbiddenZone.values().any { draft.forbiddenZones[it] == null }
+        ) return unconfigured()
+
+        if (activeFrameWidth == null || activeFrameHeight == null ||
+            activeFrameWidth <= 0 || activeFrameHeight <= 0
+        ) return unconfigured()
+        if (draft.frameWidth != activeFrameWidth || draft.frameHeight != activeFrameHeight) {
+            return rejected("Dimensi frame draf tidak cocok dengan frame aktual.")
+        }
+
+        val viewport = draft.gameViewportNorm!!
+        val score = draft.scoreHudNorm!!
+        val timer = draft.timerHudNorm!!
+        val board = draft.boardNorm!!
+        val aggregate = draft.aggregateSlotsNorm!!
+        val slots = draft.slots.sortedBy { it.slotIndex }
+        if (slots.map { it.slotIndex } != listOf(0, 1, 2)) {
+            return rejected("Indeks slot harus tepat 0, 1, dan 2.")
+        }
+        val slotRects = slots.map { it.boundsNorm!! }
+        val operational = listOf(viewport, score, timer, board, aggregate) + slotRects
+        if (operational.any { !it.isValid() } ||
+            draft.forbiddenZones.values.any { it == null || !it.isValid() }
+        ) return rejected("Ada batas region di luar frame atau memiliki lebar/tinggi tidak valid.")
+
+        fun contains(outer: NormalizedRect, inner: NormalizedRect) =
+            inner.left >= outer.left && inner.top >= outer.top &&
+                inner.right <= outer.right && inner.bottom <= outer.bottom
+        fun intersects(a: NormalizedRect, b: NormalizedRect) =
+            a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+
+        if (operational.drop(1).any { !contains(viewport, it) }) {
+            return rejected("Area skor, timer, papan, atau slot berada di luar viewport permainan.")
+        }
+        if (slotRects.any { !contains(aggregate, it) }) {
+            return rejected("Ketiga slot harus seluruhnya berada di dalam area gabungan slot.")
+        }
+        if (aggregate.top < board.bottom || slotRects.any { it.top < board.bottom }) {
+            return rejected("Area slot harus berada di bawah papan dan tidak boleh memotong papan.")
+        }
+        if (!(slotRects[0].right <= slotRects[1].left &&
+              slotRects[1].right <= slotRects[2].left)
+        ) return rejected("Tiga slot harus terpisah dan berurutan dari kiri ke kanan.")
+
+        val forbidden = draft.forbiddenZones.values.filterNotNull()
+        if (operational.any { region -> forbidden.any { intersects(region, it) } }) {
+            return rejected("Salah satu region operasional beririsan dengan zona terlarang.")
+        }
+        return CalibrationValidationResult(CalibrationUiStatus.VALID)
+    }
+}
