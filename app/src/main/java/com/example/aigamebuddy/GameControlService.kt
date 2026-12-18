@@ -38,6 +38,11 @@ class GameControlService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (ScreenCaptureService.isPassiveObservationMode()) {
+            stopAutoPlay()
+            disableSelf()
+            return
+        }
         instance = this
     }
 
@@ -46,6 +51,11 @@ class GameControlService : AccessibilityService() {
 
     fun setAutoPlay(enabled: Boolean, goal: String? = null) {
         if (!goal.isNullOrBlank()) currentGoal = goal
+        if (enabled && ScreenCaptureService.isPassiveObservationMode()) {
+            autopilot.set(false)
+            ExperienceMemory.record("validasi", "AKSI DITOLAK", "Mode observasi pasif hanya-baca sedang aktif.")
+            return
+        }
         if (enabled && !AI_DECISION_ENGINE_READY) {
             autopilot.set(false)
             ExperienceMemory.record(
