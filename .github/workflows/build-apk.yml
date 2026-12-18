@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ "main", "develop", "setup/**", "feature/automatic-calibration-foundation", "experiment/**", "hardening/**" ]
+    branches: [ "main", "develop", "setup/**", "feature/automatic-calibration-foundation", "experiment/**", "hardening/**", "fix/debug-observation-apk-artifact" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -16,9 +16,9 @@ concurrency:
 
 jobs:
   test:
-    name: Regression tests (unsigned; no publication)
+    name: Regression tests and unsigned-release-isolated debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -48,8 +48,38 @@ jobs:
             tesseract "app/src/test/resources/cryptohex-video-fixtures/$frame.jpg" "app/src/test/resources/cryptohex-video-fixtures/$frame" --psm 6 2>/dev/null
             test -s "app/src/test/resources/cryptohex-video-fixtures/$frame.txt"
           done
+      - name: Verify passive-observation safety locks
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq 'private const val GESTURE_EXECUTION_ENABLED = false' app/src/main/java/com/example/aigamebuddy/GameControlService.kt
+          grep -Fq 'EXTRA_PASSIVE_OBSERVATION' app/src/main/java/com/example/aigamebuddy/ScreenCaptureService.kt
+          grep -Fq 'Mulai Observasi Pasif (Baca-Saja)' app/src/main/java/com/example/aigamebuddy/MainActivity.kt
+          grep -Fq 'private const val WINDOW_SIZE = 3' app/src/main/java/com/example/aigamebuddy/CryptoHexPassiveFrameObserver.kt
       - name: Run regression suite
         run: gradle --no-daemon --no-parallel :app:testDebugUnitTest
+      - name: Assemble debug APK only
+        run: gradle --no-daemon --no-parallel :app:assembleDebug
+      - name: Verify debug APK output
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+          sha256sum "$APK" | tee "$RUNNER_TEMP/debug-apk.sha256"
+          if command -v apksigner >/dev/null 2>&1; then
+            apksigner verify "$APK"
+          fi
+      - name: Upload debug APK for passive-observation testing
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-gamer-debug-observation-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 3
       - name: Upload unit test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
