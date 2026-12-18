@@ -70,6 +70,10 @@ class ScreenCaptureService : Service() {
         fun getLatestFrameId(): Long = latestFrameId.get()
         fun hasCryptoHexFrameRegions(): Boolean = frameRegions.get() != null
         fun setCryptoHexFrameRegions(regions: CryptoHexFrameRegions?) {
+            if (passiveMode) {
+                frameRegions.set(null)
+                return
+            }
             // Keep the same object while values are unchanged so an in-flight OCR
             // callback is not rejected merely because the UI refreshes its draft.
             frameRegions.updateAndGet { current -> if (current == regions) current else regions }
@@ -92,6 +96,7 @@ class ScreenCaptureService : Service() {
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             releaseCapture(stopProjection = false, removeNotification = true)
+            passiveMode = false
             stopSelf()
         }
     }
@@ -101,6 +106,7 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             releaseCapture()
+            passiveMode = false
             stopSelf()
             return START_NOT_STICKY
         }
