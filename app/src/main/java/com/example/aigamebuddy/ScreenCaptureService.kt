@@ -18,6 +18,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Base64
@@ -42,6 +43,8 @@ class ScreenCaptureService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val OCR_INTERVAL_MS = 1_500L
         private const val PREVIEW_FRAME_INTERVAL_MS = 750L
+        // Passive geometry extraction is CPU-heavy; cap it to one sampled frame per second.
+        private const val PASSIVE_ANALYSIS_INTERVAL_MS = 1_000L
         private const val MAX_PASSIVE_FRAME_PIXELS = 4_194_304L
         private val previewFrameLock = Any()
         private var latestPreviewFrame: Bitmap? = null
@@ -53,6 +56,11 @@ class ScreenCaptureService : Service() {
         private val running = AtomicBoolean(false)
         @Volatile private var passiveMode = false
         fun getLatestFrameBase64(): String? = latestFrame.get()
+        fun hasLatestFrameData(): Boolean = if (passiveMode) {
+            latestPassiveObservation.get()?.frameId?.let { it > 0L } == true
+        } else {
+            latestFrame.get() != null
+        }
         /**
          * Returns an owned copy. Callers may crop/recycle it without racing the
          * capture worker, which retains and replaces its own immutable snapshot.
@@ -92,6 +100,8 @@ class ScreenCaptureService : Service() {
     private val ocrCycleGuard = CryptoHexOcrCycleGuard()
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
+        lastPassiveAnalysisAtMs = 0L
+    private var lastPassiveAnalysisAtMs = 0L
     private val passiveObserver = CryptoHexPassiveFrameObserver()
 
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -173,7 +183,7 @@ class ScreenCaptureService : Service() {
 
         textRecognizer = if (passiveMode) null else TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
-        val thread = HandlerThread("AIGameFrameReader").apply { start() }
+        val thread = HandlerThread("AIGameFrameReader", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
         workerThread = thread
         workerHandler = Handler(thread.looper)
 
@@ -182,6 +192,15 @@ class ScreenCaptureService : Service() {
         reader.setOnImageAvailableListener({ source ->
             val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
+                // Count source frames, but cap expensive passive geometry analysis.
+                // The finally block still closes every skipped Image object.
+                val now = SystemClock.elapsedRealtime()
+                val frameId = latestFrameId.incrementAndGet()
+                if (passiveMode && now - lastPassiveAnalysisAtMs < PASSIVE_ANALYSIS_INTERVAL_MS) {
+                    return@setOnImageAvailableListener
+                }
+                if (passiveMode) lastPassiveAnalysisAtMs = now
+
                 val plane = image.planes[0]
                 val pixelStride = plane.pixelStride
                 val paddedWidth = (plane.rowStride / pixelStride).coerceAtLeast(width)
@@ -197,8 +216,6 @@ class ScreenCaptureService : Service() {
                 val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
                 bitmap.recycle()
 
-                val now = SystemClock.elapsedRealtime()
-                val frameId = latestFrameId.incrementAndGet()
                 if (passiveMode) {
                     latestPassiveObservation.set(passiveObserver.observe(frameId, cropped))
                     cropped.recycle()
