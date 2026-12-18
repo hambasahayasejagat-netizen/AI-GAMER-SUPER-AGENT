@@ -4,7 +4,7 @@ Status: PRE-EXECUTION PLAN ONLY — NOT AUTHORIZED TO RUN.
 
 Target branch: `work/passive-runtime-diagnostics-design`
 
-This plan is submitted for separate owner review. It does not authorize APK installation, MediaProjection use, physical-device testing, frame collection, capture-code changes, Profile B implementation, PR creation/merge/retarget, release actions, or any gesture/action execution.
+This plan is approved for its written procedure and safeguards. The owner has separately authorized safe OCR-off diagnostic code work on this isolated work branch. It does not authorize APK installation, MediaProjection use, physical-device testing, frame collection, Profile B implementation, PR creation/merge/retarget, release actions, or any gesture/action execution.
 
 ## 1. Purpose
 
@@ -40,7 +40,7 @@ Preconditions:
 2. Owner explicitly authorizes physical-device passive observation for the named device, build artifact, branch/commit, and duration.
 3. The app is already available to the owner through their normal approved process. This plan does not authorize installation or provide permission to install an APK.
 4. Confirm passive/read-only mode; verify `GESTURE_EXECUTION_ENABLED = false` and `AI_DECISION_ENGINE_READY = false`.
-5. **Critical OCR gate:** the current passive capture code may invoke the approved Profile A OCR when a delivered frame happens to be exactly 352 × 800. Therefore this evidence-only session MUST use a separately reviewed diagnostic build/configuration that proves OCR is disabled for the entire session. The current build must not be run for evidence collection unless an existing, verified OCR-off mechanism is demonstrated. If no such mechanism exists, stop here and request separate owner authorization for a minimal diagnostics-only OCR-disable change; do not implement it under this plan.
+5. **Critical OCR gate:** metadata-only passive capture now defaults to OCR OFF. `MainActivity` explicitly sends `EXTRA_PASSIVE_OCR_ENABLED=false`; `ScreenCaptureService` does not initialize the ML Kit recognizer or OCR executor for that mode. OCR can only be initialized in passive mode if a separate explicit intent flag opts in. The policy is covered by `PassiveCaptureOcrPolicyTest`. This is code-level evidence only; the exact candidate commit must pass CI and receive code review before any physical session. Runtime OCR invocation count must still be confirmed as zero from the approved diagnostic evidence.
 6. No PR or release governance setting is changed.
 
 Procedure after authorization:
@@ -118,7 +118,7 @@ No scaling, resizing, normalization, forced cropping, auto-calibration, inferred
 - `AI_DECISION_ENGINE_READY = false`.
 - No autopilot, gestures, taps, swipes, action decisions, coordinate output, or automatic coordinate persistence.
 - No capture dimension changes in `ScreenCaptureService.kt`.
-- This document is a proposal for owner review only. Execution requires a separate explicit authorization after code/CI review.
+- The plan and OCR-off code change do not authorize physical execution. APK installation, MediaProjection use, and frame collection still require a separate explicit execution authorization after CI and code review.
 
 
 ## 8. Owner review decision
