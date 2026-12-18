@@ -1,6 +1,7 @@
 package com.example.aigamebuddy
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,6 +55,22 @@ class CryptoHexCaptureDiagnosticsTest {
         assertEquals(5_500L, snapshot.nativeHeapFreeBytes)
         assertEquals(140, snapshot.nativePssKb)
         assertEquals(512, snapshot.graphicsPssKb)
+    }
+
+    @Test
+    fun preservesUnavailableGraphicsMemoryAsNull() {
+        val diagnostics = CryptoHexCaptureDiagnostics()
+        diagnostics.onRuntimeMemorySample(
+            CryptoHexRuntimeMemoryDiagnostics.Snapshot(
+                nativeHeapAllocatedBytes = 2_000L,
+                nativeHeapSizeBytes = 8_000L,
+                nativeHeapFreeBytes = 6_000L,
+                nativePssKb = 120,
+                graphicsPssKb = null
+            )
+        )
+
+        assertNull(diagnostics.snapshot().graphicsPssKb)
     }
 
     @Test
