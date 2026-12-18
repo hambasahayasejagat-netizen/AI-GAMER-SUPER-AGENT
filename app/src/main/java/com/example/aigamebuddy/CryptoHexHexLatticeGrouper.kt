@@ -282,6 +282,56 @@ object CryptoHexHexLatticeGrouper {
             }
             val trayComponents = trayPool.indices.groupBy { root(it) }.values
                 .map { indices -> indices.map { trayPool[it] } }
+
+            // Validate the full 2D footprint of each transitive component before
+            // selecting a representative. The allowance scales with the detected
+            // object radius (not only mergeDistance), so a normal radius-12 tray
+            // object can contain duplicate hypotheses spread across up to 18 px.
+            // A chain whose endpoints exceed that envelope is ambiguous: never
+            // split it heuristically and never emit partial slot coordinates.
+            val componentDiameterLimit = max(mergeDistance, boardMeanRadius * 1.5f)
+            val oversizedComponent = trayComponents.firstOrNull { component ->
+                if (component.size <= 1) {
+                    false
+                } else {
+                    val maxRadiusX = component.map { it.radiusX }.sorted()[component.size / 2].toFloat()
+                    val allowedDiameter = max(componentDiameterLimit, maxRadiusX * 1.5f)
+                    var maxDistance = 0f
+                    var minX = Int.MAX_VALUE
+                    var maxX = Int.MIN_VALUE
+                    var minY = Int.MAX_VALUE
+                    var maxY = Int.MIN_VALUE
+                    for (i in component.indices) {
+                        val a = component[i]
+                        minX = min(minX, a.centerX)
+                        maxX = max(maxX, a.centerX)
+                        minY = min(minY, a.centerY)
+                        maxY = max(maxY, a.centerY)
+                        for (j in i + 1 until component.size) {
+                            val b = component[j]
+                            val dx = (a.centerX - b.centerX).toFloat()
+                            val dy = (a.centerY - b.centerY).toFloat()
+                            maxDistance = max(maxDistance, sqrt(dx * dx + dy * dy))
+                        }
+                    }
+                    val spanX = (maxX - minX).toFloat()
+                    val spanY = (maxY - minY).toFloat()
+                    maxDistance > allowedDiameter || spanX > allowedDiameter || spanY > allowedDiameter
+                }
+            }
+            if (oversizedComponent != null) {
+                val xs = oversizedComponent.map { it.centerX }
+                val ys = oversizedComponent.map { it.centerY }
+                val radiusX = oversizedComponent.map { it.radiusX }.sorted()[oversizedComponent.size / 2]
+                val allowed = max(componentDiameterLimit, radiusX * 1.5f)
+                return unknown(
+                    "Komponen tray melewati batas diameter 2D; bukti komponen ambigu " +
+                        "(count=${oversizedComponent.size}, spanX=${xs.maxOrNull()!! - xs.minOrNull()!!}, " +
+                        "spanY=${ys.maxOrNull()!! - ys.minOrNull()!!}, limit=$allowed).",
+                    surfaceBounds, board
+                )
+            }
+
             val representatives = trayComponents.mapNotNull { component ->
                 component.maxByOrNull { it.edgeSupport }
                     ?.takeIf { it.edgeSupport >= 0.85f }
