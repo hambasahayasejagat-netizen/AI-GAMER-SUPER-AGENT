@@ -112,6 +112,7 @@ class ScreenCaptureService : Service() {
     private val ocrGeneration = AtomicLong(0L)
     private val ocrCycleGuard = CryptoHexOcrCycleGuard()
     private val ocrPublicationLock = Any()
+    private val captureSessionGuard = CaptureSessionGenerationGuard()
     private var lastOcrAtMs = 0L
     private var lastPreviewFrameAtMs = 0L
     private val passiveFramePolicy = CryptoHexCaptureFramePolicy(PASSIVE_ANALYSIS_INTERVAL_MS, MAX_CAPTURE_FRAME_PIXELS)
@@ -121,15 +122,6 @@ class ScreenCaptureService : Service() {
     private val passiveObserver = CryptoHexPassiveFrameObserver()
     private var captureResources = CaptureResourceRegistry { name, error ->
         Log.w(TAG, "Capture resource release failed: $name", error)
-    }
-
-    private val projectionCallback = object : MediaProjection.Callback() {
-        override fun onStop() {
-            releaseCapture(stopProjection = false, removeNotification = true)
-            passiveMode = false
-            passiveOcrEnabled = false
-            stopSelf()
-        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -185,6 +177,7 @@ class ScreenCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         releaseCapture(removeNotification = false, emitFinalDiagnostics = false)
+        val sessionId = captureSessionGuard.beginSession()
         captureResources = CaptureResourceRegistry { name, error ->
             captureDiagnostics.onResourceReleaseFailure()
             Log.w(TAG, "Capture resource release failed: $name", error)
@@ -208,7 +201,18 @@ class ScreenCaptureService : Service() {
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val activeProjection = manager.getMediaProjection(resultCode, resultData)
         projection = activeProjection
-        activeProjection.registerCallback(projectionCallback, Handler(mainLooper))
+        activeProjection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (!captureSessionGuard.invalidateSession(sessionId)) {
+                    Log.i(TAG, "stale_projection_stop_ignored sessionId=$sessionId activeSessionId=${captureSessionGuard.activeSessionId()}")
+                    return
+                }
+                releaseCapture(stopProjection = false, removeNotification = true)
+                passiveMode = false
+                passiveOcrEnabled = false
+                stopSelf()
+            }
+        }, Handler(mainLooper))
 
         // Metadata-only passive sessions default to OCR OFF. OCR is initialized only
         // when a separate explicit intent flag enables the already-approved fixture OCR.
@@ -642,6 +646,8 @@ class ScreenCaptureService : Service() {
         removeNotification: Boolean = true,
         emitFinalDiagnostics: Boolean = true
     ) {
+        // Invalidate the active projection identity before tearing down session resources.
+        captureSessionGuard.invalidateActiveSession()
         // Preserve session type before teardown resets service state.
         val wasPassiveMode = passiveMode
         synchronized(ocrPublicationLock) {
