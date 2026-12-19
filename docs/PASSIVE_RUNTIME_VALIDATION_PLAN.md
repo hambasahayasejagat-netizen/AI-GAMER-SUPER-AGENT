@@ -58,3 +58,16 @@ On the target Android device, only after CI passes and the owner separately auth
 - repeated sessions do not show monotonic retained-resource growth.
 
 CI and JVM tests are necessary but cannot substitute for physical-device evidence.
+
+## MediaProjection session identity guard
+
+The isolated work branch `work/media-projection-session-generation-guard` adds a monotonically increasing capture-session identity. Each MediaProjection callback captures the identity of the session that registered it. A STOP callback must atomically invalidate that exact identity before it can release capture resources. A callback from an older projection is logged and ignored when its identity is no longer active.
+
+Regression coverage:
+- A stale projection STOP cannot invalidate a newer active session.
+- STOP for the active projection invalidates its own identity.
+- Manual STOP makes a later callback stale.
+- New sessions receive distinct identities.
+
+This is code-level and unit-test coverage only. It does not authorize APK installation, MediaProjection execution, or physical-device frame collection.
+
