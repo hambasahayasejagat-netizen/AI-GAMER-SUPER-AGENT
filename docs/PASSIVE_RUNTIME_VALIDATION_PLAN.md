@@ -71,3 +71,10 @@ Regression coverage:
 
 This is code-level and unit-test coverage only. It does not authorize APK installation, MediaProjection execution, or physical-device frame collection.
 
+
+
+Projection callback cleanup hardening:
+- The service retains the callback registered for the active MediaProjection session.
+- Session cleanup clears the service references and calls `unregisterCallback` before optionally stopping the projection.
+- Unregistration failures are logged and do not prevent the remaining resource cleanup.
+- This is code-level cleanup protection; physical-device callback behavior remains unverified.
