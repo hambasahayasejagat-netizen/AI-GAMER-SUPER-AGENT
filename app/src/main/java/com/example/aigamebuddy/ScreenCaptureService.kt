@@ -101,6 +101,7 @@ class ScreenCaptureService : Service() {
     }
 
     private var projection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var workerThread: HandlerThread? = null
@@ -201,7 +202,7 @@ class ScreenCaptureService : Service() {
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val activeProjection = manager.getMediaProjection(resultCode, resultData)
         projection = activeProjection
-        activeProjection.registerCallback(object : MediaProjection.Callback() {
+        val sessionCallback = object : MediaProjection.Callback() {
             override fun onStop() {
                 if (!captureSessionGuard.invalidateSession(sessionId)) {
                     Log.i(TAG, "stale_projection_stop_ignored sessionId=$sessionId activeSessionId=${captureSessionGuard.activeSessionId()}")
@@ -212,7 +213,9 @@ class ScreenCaptureService : Service() {
                 passiveOcrEnabled = false
                 stopSelf()
             }
-        }, Handler(mainLooper))
+        }
+        projectionCallback = sessionCallback
+        activeProjection.registerCallback(sessionCallback, Handler(mainLooper))
 
         // Metadata-only passive sessions default to OCR OFF. OCR is initialized only
         // when a separate explicit intent flag enables the already-approved fixture OCR.
@@ -675,7 +678,16 @@ class ScreenCaptureService : Service() {
             latestPreviewFrame = null
         }
         val oldProjection = projection
+        val oldProjectionCallback = projectionCallback
         projection = null
+        projectionCallback = null
+        if (oldProjection != null && oldProjectionCallback != null) {
+            try {
+                oldProjection.unregisterCallback(oldProjectionCallback)
+            } catch (error: Exception) {
+                Log.w(TAG, "projection_callback_unregister_failed", error)
+            }
+        }
         if (stopProjection) oldProjection?.stop()
         if (removeNotification) stopForeground(STOP_FOREGROUND_REMOVE)
         if (wasPassiveMode && emitFinalDiagnostics) {
