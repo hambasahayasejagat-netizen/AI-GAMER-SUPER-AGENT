@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
 
                         Text("Pengiriman laporan diagnostik GitHub", style = MaterialTheme.typography.titleMedium)
                         Text("Opsional dan NONAKTIF secara default. Saat diaktifkan, hanya laporan angka diagnostik dari sesi observasi pasif yang selesai dikirim sebagai GitHub Issue. Tidak mengirim gambar, teks OCR, perintah, atau memori sesi.")
+                        Text("PERHATIAN PRIVASI: repository GitHub ini bersifat PUBLIK. Issue diagnostik yang diunggah dapat dilihat siapa saja. Aktifkan hanya jika Anda menyetujui publikasi angka diagnostik yang telah disaring.")
                         OutlinedTextField(
                             value = githubToken,
                             onValueChange = { githubToken = it },
