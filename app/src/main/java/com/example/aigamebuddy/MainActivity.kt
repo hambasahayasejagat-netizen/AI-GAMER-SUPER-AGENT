@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +73,10 @@ class MainActivity : ComponentActivity() {
                 var autoPlay by remember { mutableStateOf(false) }
                 var refresh by remember { mutableIntStateOf(0) }
                 var calibrationPanelOpen by remember { mutableStateOf(false) }
+                var githubToken by remember { mutableStateOf("") }
+                val diagnosticQueue = remember { GitHubDiagnosticQueue(this@MainActivity) }
+                var uploaderEnabled by remember { mutableStateOf(diagnosticQueue.isEnabled()) }
+                var uploaderConfigured by remember { mutableStateOf(runCatching { !GitHubTokenStore(this@MainActivity).read().isNullOrBlank() }.getOrDefault(false)) }
 
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -126,6 +131,67 @@ class MainActivity : ComponentActivity() {
                         ) { Text("Mulai Observasi Pasif (Baca-Saja)") }
 
                         Text("Mode pasif metadata-only: OCR, kalibrasi tersimpan, ekspor frame, sentuhan, dan gesture dinonaktifkan. Nonaktifkan Aksesibilitas AI Gamer di pengaturan Android sebelum mulai.")
+
+                        Text("Pengiriman laporan diagnostik GitHub", style = MaterialTheme.typography.titleMedium)
+                        Text("Opsional dan NONAKTIF secara default. Saat diaktifkan, hanya laporan angka diagnostik dari sesi observasi pasif yang selesai dikirim sebagai GitHub Issue. Tidak mengirim gambar, teks OCR, perintah, atau memori sesi.")
+                        OutlinedTextField(
+                            value = githubToken,
+                            onValueChange = { githubToken = it },
+                            label = { Text("Fine-grained GitHub token") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("Buat token khusus repo AI-GAMER-SUPER-AGENT dengan Issues: Read and write. Metadata: Read diberikan otomatis. Jangan gunakan token dengan akses ke repo lain.")
+                        OutlinedButton(
+                            enabled = githubToken.isNotBlank(),
+                            onClick = {
+                                try {
+                                    GitHubTokenStore(this@MainActivity).save(githubToken)
+                                    githubToken = ""
+                                    uploaderConfigured = true
+                                    Toast.makeText(this@MainActivity, "Token terenkripsi tersimpan di Android Keystore.", Toast.LENGTH_LONG).show()
+                                } catch (error: Exception) {
+                                    Toast.makeText(this@MainActivity, "Token tidak disimpan: penyimpanan aman tidak tersedia atau format token tidak valid.", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Simpan Token dengan Aman") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Izinkan upload otomatis")
+                                Text(if (uploaderEnabled) "AKTIF — hanya sesi pasif selesai" else "NONAKTIF")
+                            }
+                            Switch(
+                                checked = uploaderEnabled,
+                                enabled = uploaderConfigured,
+                                onCheckedChange = { enabled ->
+                                    diagnosticQueue.setEnabled(enabled)
+                                    uploaderEnabled = enabled
+                                }
+                            )
+                        }
+                        Text("Antrean laporan menunggu jaringan Wi-Fi/internet tersedia. Menonaktifkan upload membatalkan pekerjaan antrean; laporan yang belum terkirim tetap tersimpan lokal.")
+                        OutlinedButton(
+                            enabled = uploaderConfigured || uploaderEnabled,
+                            onClick = {
+                                try {
+                                    diagnosticQueue.setEnabled(false)
+                                    GitHubTokenStore(this@MainActivity).clear()
+                                    uploaderEnabled = false
+                                    uploaderConfigured = false
+                                    githubToken = ""
+                                    Toast.makeText(this@MainActivity, "Upload dinonaktifkan dan token dihapus.", Toast.LENGTH_SHORT).show()
+                                } catch (error: Exception) {
+                                    Toast.makeText(this@MainActivity, "Token tidak dapat dihapus dengan aman.", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Nonaktifkan dan Hapus Token") }
+                        Text("Antrean lokal: ${diagnosticQueue.pendingCount()} laporan belum terkirim.")
 
                         OutlinedTextField(
                             value = command,
