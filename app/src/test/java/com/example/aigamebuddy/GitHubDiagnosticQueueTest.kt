@@ -40,6 +40,32 @@ class GitHubDiagnosticQueueTest {
         assertTrue(recreatedQueue.hasUploadAttempt(sessionId))
     }
 
+    @Test fun heldForReconciliationCountExcludesEligiblePendingItems() {
+        val queue = GitHubDiagnosticQueue(context)
+        val prefs = context.getSharedPreferences("github_diagnostic_queue_v1", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString("pending-ready-session", "{}").commit()
+
+        assertEquals(1, queue.pendingCount())
+        assertEquals(0, queue.heldForReconciliationCount())
+
+        prefs.edit().putBoolean("attempted-ready-session", true).commit()
+        assertEquals(1, queue.heldForReconciliationCount())
+    }
+
+    @Test fun heldForReconciliationCountExcludesItemsWithPersistedUploadReceipt() {
+        val queue = GitHubDiagnosticQueue(context)
+        val sessionId = "receipt-persisted-session"
+        context.getSharedPreferences("github_diagnostic_queue_v1", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("pending_$sessionId", "{}")
+            .putBoolean("attempted_$sessionId", true)
+            .putString("uploaded_$sessionId", "https://github.com/hambasahayasejagat-netizen/AI-GAMER-SUPER-AGENT/issues/123")
+            .commit()
+
+        assertEquals(1, queue.pendingCount())
+        assertEquals(0, queue.heldForReconciliationCount())
+    }
+
     @Test fun explicitRateLimitRejectionCanClearAttemptGate() {
         val queue = GitHubDiagnosticQueue(context)
         val sessionId = "rate-limit-session"
