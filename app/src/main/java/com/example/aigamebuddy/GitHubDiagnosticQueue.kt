@@ -28,7 +28,7 @@ internal class GitHubDiagnosticQueue(context: Context) {
             schedule(payload.sessionId)
             return true
         }
-        val pending = prefs.all.keys.count { it.startsWith(SESSION_PREFIX) }
+        val pending = pendingCount()
         require(pending < MAX_PENDING) { "Diagnostic queue is full" }
         check(prefs.edit().putString(key, json).commit()) { "Unable to persist diagnostic payload" }
         schedule(payload.sessionId)
@@ -36,7 +36,9 @@ internal class GitHubDiagnosticQueue(context: Context) {
     }
 
     @Synchronized
-    fun pendingCount(): Int = prefs.all.keys.count { it.startsWith(SESSION_PREFIX) }
+    fun pendingCount(): Int = prefs.all.keys
+        .filter { it.startsWith(SESSION_PREFIX) }
+        .count { key -> !prefs.contains(RECEIPT_PREFIX + key.removePrefix(SESSION_PREFIX)) }
 
     /** Pending records whose one-shot POST attempt is already consumed or ambiguous. */
     @Synchronized
@@ -59,8 +61,10 @@ internal class GitHubDiagnosticQueue(context: Context) {
     @Synchronized
     fun reschedulePending() {
         if (!prefs.getBoolean(KEY_ENABLED, false)) return
-        prefs.all.keys.filter { it.startsWith(SESSION_PREFIX) }
-            .forEach { key -> schedule(key.removePrefix(SESSION_PREFIX)) }
+        prefs.all.keys.filter { key ->
+            key.startsWith(SESSION_PREFIX) &&
+                !prefs.contains(RECEIPT_PREFIX + key.removePrefix(SESSION_PREFIX))
+        }.forEach { key -> schedule(key.removePrefix(SESSION_PREFIX)) }
     }
 
     fun isEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, false)
