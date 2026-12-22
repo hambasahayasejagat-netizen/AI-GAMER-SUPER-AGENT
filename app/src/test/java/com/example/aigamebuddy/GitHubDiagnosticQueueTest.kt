@@ -42,13 +42,14 @@ class GitHubDiagnosticQueueTest {
 
     @Test fun heldForReconciliationCountExcludesEligiblePendingItems() {
         val queue = GitHubDiagnosticQueue(context)
+        val sessionId = "ready-session"
         val prefs = context.getSharedPreferences("github_diagnostic_queue_v1", android.content.Context.MODE_PRIVATE)
-        prefs.edit().putString("pending-ready-session", "{}").commit()
+        prefs.edit().putString("pending_$sessionId", "{}").commit()
 
         assertEquals(1, queue.pendingCount())
         assertEquals(0, queue.heldForReconciliationCount())
 
-        prefs.edit().putBoolean("attempted-ready-session", true).commit()
+        prefs.edit().putBoolean("attempted_$sessionId", true).commit()
         assertEquals(1, queue.heldForReconciliationCount())
     }
 
@@ -62,7 +63,7 @@ class GitHubDiagnosticQueueTest {
             .putString("uploaded_$sessionId", "https://github.com/hambasahayasejagat-netizen/AI-GAMER-SUPER-AGENT/issues/123")
             .commit()
 
-        assertEquals(1, queue.pendingCount())
+        assertEquals(0, queue.pendingCount())
         assertEquals(0, queue.heldForReconciliationCount())
     }
 
