@@ -44,6 +44,10 @@ internal class GitHubTokenStore(context: Context) {
     @Synchronized
     fun clear() {
         check(prefs.edit().remove(KEY_CIPHERTEXT).remove(KEY_IV).commit()) { "Unable to clear token" }
+        KeyStore.getInstance("AndroidKeyStore").apply {
+            load(null)
+            if (containsAlias(KEY_ALIAS)) deleteEntry(KEY_ALIAS)
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {
