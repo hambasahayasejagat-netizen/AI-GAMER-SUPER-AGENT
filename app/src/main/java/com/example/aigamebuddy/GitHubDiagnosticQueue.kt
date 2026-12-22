@@ -38,9 +38,21 @@ internal class GitHubDiagnosticQueue(context: Context) {
     @Synchronized
     fun pendingCount(): Int = prefs.all.keys.count { it.startsWith(SESSION_PREFIX) }
 
+    @Synchronized
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
-        if (!enabled) WorkManager.getInstance(app).cancelAllWorkByTag(WORK_TAG)
+        if (enabled) {
+            reschedulePending()
+        } else {
+            WorkManager.getInstance(app).cancelAllWorkByTag(WORK_TAG)
+        }
+    }
+
+    @Synchronized
+    fun reschedulePending() {
+        if (!prefs.getBoolean(KEY_ENABLED, false)) return
+        prefs.all.keys.filter { it.startsWith(SESSION_PREFIX) }
+            .forEach { key -> schedule(key.removePrefix(SESSION_PREFIX)) }
     }
 
     fun isEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, false)
