@@ -137,7 +137,7 @@ class ScreenCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            releaseCapture()
+            releaseCapture(queueFinalDiagnostics = true)
             passiveMode = false
             stopSelf()
             return START_NOT_STICKY
@@ -642,7 +642,8 @@ class ScreenCaptureService : Service() {
     private fun releaseCapture(
         stopProjection: Boolean = true,
         removeNotification: Boolean = true,
-        emitFinalDiagnostics: Boolean = true
+        emitFinalDiagnostics: Boolean = true,
+        queueFinalDiagnostics: Boolean = false
     ) {
         // Preserve session type before teardown resets service state.
         val wasPassiveMode = passiveMode
@@ -692,7 +693,8 @@ class ScreenCaptureService : Service() {
                 "passiveExceptionCount=${stats.passiveExceptionCount} " +
                 "resourceReleaseFailureCount=${stats.resourceReleaseFailureCount} " +
                 "ocrMode=${if (passiveOcrEnabled) "enabled" else "off"}")
-            try {
+            if (queueFinalDiagnostics) {
+                try {
                 val appInfo = packageManager.getPackageInfo(packageName, 0)
                 val payload = GitHubDiagnosticPayload(
                     appVersion = appInfo.versionName ?: "unknown",
@@ -728,8 +730,9 @@ class ScreenCaptureService : Service() {
                 if (GitHubDiagnosticQueue(applicationContext).enqueue(payload)) {
                     Log.i(TAG, "passive_diagnostic_queued session=${payload.sessionId}")
                 }
-            } catch (error: Exception) {
-                Log.w(TAG, "passive_diagnostic_queue_failed type=${error.javaClass.simpleName}")
+                } catch (error: Exception) {
+                    Log.w(TAG, "passive_diagnostic_queue_failed type=${error.javaClass.simpleName}")
+                }
             }
         }
     }
