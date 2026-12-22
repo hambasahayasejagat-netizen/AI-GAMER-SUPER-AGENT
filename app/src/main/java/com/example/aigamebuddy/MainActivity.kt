@@ -77,6 +77,9 @@ class MainActivity : ComponentActivity() {
                 val diagnosticQueue = remember { GitHubDiagnosticQueue(this@MainActivity) }
                 var uploaderEnabled by remember { mutableStateOf(diagnosticQueue.isEnabled()) }
                 var uploaderConfigured by remember { mutableStateOf(runCatching { !GitHubTokenStore(this@MainActivity).read().isNullOrBlank() }.getOrDefault(false)) }
+                val rollerCoinInstallStatus = remember(refresh) {
+                    RollerCoinCompatibility.detectInstallStatus(this@MainActivity.packageManager)
+                }
 
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -97,6 +100,13 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("AI Gamer Agent", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "RollerCoin Android: " + when (rollerCoinInstallStatus) {
+                                RollerCoinCompatibility.InstallStatus.INSTALLED -> "TERPASANG"
+                                RollerCoinCompatibility.InstallStatus.NOT_INSTALLED -> "BELUM TERPASANG"
+                                RollerCoinCompatibility.InstallStatus.UNKNOWN -> "TIDAK DIKETAHUI"
+                            }
+                        )
                         Text("Pengamatan layar: ${if (ScreenCaptureService.isRunning()) "Aktif" else "Nonaktif"}")
                         Text("Kontrol sentuh: ${if (GameControlService.instance != null) "Terhubung" else "Belum terhubung"}")
                         Text(
