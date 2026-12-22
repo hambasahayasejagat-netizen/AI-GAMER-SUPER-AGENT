@@ -23,12 +23,17 @@ internal class GitHubDiagnosticUploadWorker(
         val sessionId = inputData.getString(KEY_SESSION_ID) ?: return Result.failure()
         val queue = GitHubDiagnosticQueue(applicationContext)
         if (!queue.isEnabled()) return Result.failure()
+        if (queue.isUploaded(sessionId)) return Result.success()
         val payload = queue.payload(sessionId) ?: return Result.success()
         val token = try {
             GitHubTokenStore(applicationContext).read()
         } catch (_: Exception) {
             return Result.failure()
         } ?: return Result.failure()
+
+        // Commit the one-shot gate before any network request. A crash or ambiguous
+        // response cannot cause WorkManager/re-enable to POST the same session again.
+        if (!queue.beginUploadAttempt(sessionId)) return Result.failure()
 
         val json = JSONObject()
             .put("title", "AI Gamer passive diagnostic - $sessionId")
@@ -53,8 +58,7 @@ internal class GitHubDiagnosticUploadWorker(
                             queue.markUploaded(sessionId, issueUrl)
                             Result.success()
                         } else {
-                            // Do not blindly POST again after an ambiguous 2xx response:
-                            // GitHub may already have created the Issue.
+                            // Keep the one-shot marker: creation may have succeeded.
                             Result.failure()
                         }
                     }
@@ -62,13 +66,18 @@ internal class GitHubDiagnosticUploadWorker(
                         response.code,
                         response.header("X-RateLimit-Remaining"),
                         response.header("Retry-After")
-                    ) -> Result.retry()
+                    ) -> {
+                        // 429 / explicit 403 rate-limit responses reject the request;
+                        // clear the gate only after durable persistence succeeds.
+                        if (queue.clearUploadAttemptForExplicitRejection(sessionId)) Result.retry()
+                        else Result.failure()
+                    }
                     else -> Result.failure()
                 }
             }
         } catch (_: IOException) {
             // The request may have reached GitHub before the connection failed.
-            // Retain the queued payload for owner review; never auto-POST it again.
+            // Keep the one-shot marker and retain the payload for owner reconciliation.
             Result.failure()
         } catch (_: Exception) {
             Result.failure()

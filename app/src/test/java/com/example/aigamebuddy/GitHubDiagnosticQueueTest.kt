@@ -25,6 +25,46 @@ class GitHubDiagnosticQueueTest {
         assertEquals(0, queue.pendingCount())
     }
 
+    @Test fun durableAttemptGateSurvivesQueueRecreationAndBlocksSecondPost() {
+        val queue = GitHubDiagnosticQueue(context)
+        val sessionId = "test-session"
+        // Seed only the internal pending record; no WorkManager operation is invoked.
+        context.getSharedPreferences("github_diagnostic_queue_v1", android.content.Context.MODE_PRIVATE)
+            .edit().putString("pending_$sessionId", "{}").commit()
+
+        assertTrue(queue.beginUploadAttempt(sessionId))
+        assertTrue(queue.hasUploadAttempt(sessionId))
+
+        val recreatedQueue = GitHubDiagnosticQueue(context)
+        assertFalse(recreatedQueue.beginUploadAttempt(sessionId))
+        assertTrue(recreatedQueue.hasUploadAttempt(sessionId))
+    }
+
+    @Test fun explicitRateLimitRejectionCanClearAttemptGate() {
+        val queue = GitHubDiagnosticQueue(context)
+        val sessionId = "rate-limit-session"
+        context.getSharedPreferences("github_diagnostic_queue_v1", android.content.Context.MODE_PRIVATE)
+            .edit().putString("pending_$sessionId", "{}").commit()
+
+        assertTrue(queue.beginUploadAttempt(sessionId))
+        assertTrue(queue.clearUploadAttemptForExplicitRejection(sessionId))
+        assertFalse(queue.hasUploadAttempt(sessionId))
+        assertTrue(queue.beginUploadAttempt(sessionId))
+    }
+
+    @Test fun uploadedReceiptIsPersistedBeforePendingCleanup() {
+        val queue = GitHubDiagnosticQueue(context)
+        val sessionId = "uploaded-session"
+        context.getSharedPreferences("github_diagnostic_queue_v1", android.content.Context.MODE_PRIVATE)
+            .edit().putString("pending_$sessionId", "{}").putBoolean("attempted_$sessionId", true).commit()
+
+        queue.markUploaded(sessionId, "https://github.com/hambasahayasejagat-netizen/AI-GAMER-SUPER-AGENT/issues/123")
+
+        assertTrue(queue.isUploaded(sessionId))
+        assertEquals(null, queue.payload(sessionId))
+        assertFalse(queue.hasUploadAttempt(sessionId))
+    }
+
     private fun samplePayload() = GitHubDiagnosticPayload(
         appVersion = "test",
         buildId = "unit-test",

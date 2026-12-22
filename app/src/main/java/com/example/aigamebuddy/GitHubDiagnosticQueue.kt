@@ -40,7 +40,7 @@ internal class GitHubDiagnosticQueue(context: Context) {
 
     @Synchronized
     fun setEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+        check(prefs.edit().putBoolean(KEY_ENABLED, enabled).commit()) { "Unable to persist upload preference" }
         if (enabled) {
             reschedulePending()
         } else {
@@ -60,16 +60,44 @@ internal class GitHubDiagnosticQueue(context: Context) {
     @Synchronized
     internal fun payload(sessionId: String): String? = prefs.getString(SESSION_PREFIX + sessionId, null)
 
+    /**
+     * Durable at-most-once gate. It is committed before network I/O. If the process
+     * dies or the response is ambiguous, later workers refuse to POST this session.
+     * This intentionally favors avoiding duplicate public Issues over automatic recovery.
+     */
+    @Synchronized
+    internal fun beginUploadAttempt(sessionId: String): Boolean {
+        if (!prefs.contains(SESSION_PREFIX + sessionId) ||
+            prefs.contains(RECEIPT_PREFIX + sessionId) ||
+            prefs.contains(ATTEMPT_PREFIX + sessionId)
+        ) return false
+        return prefs.edit().putBoolean(ATTEMPT_PREFIX + sessionId, true).commit()
+    }
+
+    @Synchronized
+    internal fun clearUploadAttemptForExplicitRejection(sessionId: String): Boolean =
+        prefs.edit().remove(ATTEMPT_PREFIX + sessionId).commit()
+
+    @Synchronized
+    internal fun hasUploadAttempt(sessionId: String): Boolean =
+        prefs.contains(ATTEMPT_PREFIX + sessionId)
+
     @Synchronized
     internal fun markUploaded(sessionId: String, issueUrl: String) {
+        // Persist receipt first. If cleanup fails or the process dies, the receipt
+        // still prevents another POST and pending cleanup can be safely retried.
+        check(prefs.edit().putString(RECEIPT_PREFIX + sessionId, issueUrl.take(300)).commit()) {
+            "Unable to persist upload receipt"
+        }
         check(
             prefs.edit()
                 .remove(SESSION_PREFIX + sessionId)
-                .putString(RECEIPT_PREFIX + sessionId, issueUrl.take(300))
+                .remove(ATTEMPT_PREFIX + sessionId)
                 .commit()
-        ) { "Unable to persist upload receipt" }
+        ) { "Unable to clean uploaded diagnostic queue item" }
     }
 
+    @Synchronized
     internal fun isUploaded(sessionId: String): Boolean = prefs.contains(RECEIPT_PREFIX + sessionId)
 
     private fun schedule(sessionId: String) {
@@ -91,6 +119,7 @@ internal class GitHubDiagnosticQueue(context: Context) {
         private const val KEY_ENABLED = "explicit_upload_enabled"
         private const val SESSION_PREFIX = "pending_"
         private const val RECEIPT_PREFIX = "uploaded_"
+        private const val ATTEMPT_PREFIX = "attempted_"
         private const val MAX_PENDING = 20
         private const val MAX_PAYLOAD_BYTES = 24 * 1024
         private const val WORK_TAG = "github_diagnostic_upload"
