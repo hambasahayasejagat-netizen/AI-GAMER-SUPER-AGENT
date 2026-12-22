@@ -38,6 +38,12 @@ internal class GitHubDiagnosticQueue(context: Context) {
     @Synchronized
     fun pendingCount(): Int = prefs.all.keys.count { it.startsWith(SESSION_PREFIX) }
 
+    /** Pending records whose one-shot POST attempt is already consumed or ambiguous. */
+    @Synchronized
+    fun heldForReconciliationCount(): Int = prefs.all.keys.count { key ->
+        key.startsWith(ATTEMPT_PREFIX) && prefs.contains(SESSION_PREFIX + key.removePrefix(ATTEMPT_PREFIX))
+    }
+
     @Synchronized
     fun setEnabled(enabled: Boolean) {
         check(prefs.edit().putBoolean(KEY_ENABLED, enabled).commit()) { "Unable to persist upload preference" }
