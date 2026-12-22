@@ -54,7 +54,8 @@ internal class GitHubDiagnosticUploadWorker(
                             Result.retry()
                         }
                     }
-                    response.code == 408 || response.code == 429 || response.code >= 500 -> Result.retry()
+                    response.code == 408 || response.code == 429 || response.code >= 500 ||
+                        (response.code == 403 && (response.header("X-RateLimit-Remaining") == "0" || response.header("Retry-After") != null)) -> Result.retry()
                     else -> Result.failure()
                 }
             }
