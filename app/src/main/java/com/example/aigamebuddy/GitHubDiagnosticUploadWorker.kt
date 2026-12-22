@@ -67,7 +67,9 @@ internal class GitHubDiagnosticUploadWorker(
                 }
             }
         } catch (_: IOException) {
-            Result.retry()
+            // The request may have reached GitHub before the connection failed.
+            // Retain the queued payload for owner review; never auto-POST it again.
+            Result.failure()
         } catch (_: Exception) {
             Result.failure()
         }

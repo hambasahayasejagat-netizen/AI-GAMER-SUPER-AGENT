@@ -17,16 +17,14 @@ class GitHubUploadResponsePolicyTest {
         assertFalse(GitHubUploadResponsePolicy.isCreated(201, 123, validUrl + "x"))
     }
 
-    @Test fun retriesOnlyTransientAndRateLimitedResponses() {
-        listOf(408, 429, 500, 502, 503).forEach {
-            assertTrue("Expected retry for HTTP $it", GitHubUploadResponsePolicy.shouldRetry(it, null, null))
-        }
+    @Test fun retriesOnlyExplicitRateLimitRejections() {
+        assertTrue(GitHubUploadResponsePolicy.shouldRetry(429, null, "30"))
+        assertTrue(GitHubUploadResponsePolicy.shouldRetry(429, null, null))
         assertTrue(GitHubUploadResponsePolicy.shouldRetry(403, "0", null))
         assertTrue(GitHubUploadResponsePolicy.shouldRetry(403, null, "30"))
-        assertFalse(GitHubUploadResponsePolicy.shouldRetry(400, null, null))
-        assertFalse(GitHubUploadResponsePolicy.shouldRetry(401, null, null))
-        assertFalse(GitHubUploadResponsePolicy.shouldRetry(403, "10", null))
-        assertFalse(GitHubUploadResponsePolicy.shouldRetry(404, null, null))
-        assertFalse(GitHubUploadResponsePolicy.shouldRetry(422, null, null))
+        listOf(400, 401, 403, 404, 408, 422, 500, 502, 503).forEach {
+            assertFalse("Must not automatically retry ambiguous/rejected HTTP $it",
+                GitHubUploadResponsePolicy.shouldRetry(it, "10", null))
+        }
     }
 }
