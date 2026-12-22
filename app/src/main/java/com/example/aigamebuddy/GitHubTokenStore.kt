@@ -20,7 +20,7 @@ internal class GitHubTokenStore(context: Context) {
 
     @Synchronized
     fun save(token: String) {
-        require(token.startsWith("github_pat_") || token.startsWith("ghp_")) { "Unsupported GitHub token format" }
+        require(token.startsWith("github_pat_")) { "A fine-grained GitHub token is required" }
         require(token.length in 20..256 && token.none { it.isWhitespace() }) { "Invalid token length or whitespace" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
