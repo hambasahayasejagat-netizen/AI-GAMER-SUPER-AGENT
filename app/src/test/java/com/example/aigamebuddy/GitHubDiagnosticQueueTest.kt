@@ -1,6 +1,5 @@
 package com.example.aigamebuddy
 
-import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,7 +11,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class GitHubDiagnosticQueueTest {
-    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val context get() = org.robolectric.RuntimeEnvironment.getApplication()
 
     @Test fun uploadIsDisabledByDefault() {
         val queue = GitHubDiagnosticQueue(context)
