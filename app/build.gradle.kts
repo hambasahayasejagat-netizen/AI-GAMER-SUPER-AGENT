@@ -5,17 +5,20 @@ plugins {
 }
 
 val robolectricSdkApi28 by configurations.creating
+val robolectricSdkApi33 by configurations.creating
 val robolectricSdkApi35 by configurations.creating
 
 val robolectricSdkDirectory = layout.buildDirectory.dir("robolectric-sdk")
 val robolectricSdkJarNames = listOf(
     "android-all-instrumented-9-robolectric-4913185-2-i7.jar",
+    "android-all-instrumented-13-robolectric-9030017-i7.jar",
     "android-all-instrumented-15-robolectric-12650502-i7.jar"
 )
 
 val prepareRobolectricSdk by tasks.registering(Sync::class) {
     // Preserve Maven artifact filenames so LocalDependencyResolver can find each exact SDK.
     from(robolectricSdkApi28)
+    from(robolectricSdkApi33)
     from(robolectricSdkApi35)
     into(robolectricSdkDirectory)
 
@@ -130,5 +133,6 @@ dependencies {
     // Pin API 28's pre-instrumented framework jar; resolve it before tests run.
     // Keep both exact SDK artifacts available to LocalDependencyResolver.
     robolectricSdkApi28("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7")
+    robolectricSdkApi33("org.robolectric:android-all-instrumented:13-robolectric-9030017-i7")
     robolectricSdkApi35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
