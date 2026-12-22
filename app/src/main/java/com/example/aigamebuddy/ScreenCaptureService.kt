@@ -100,6 +100,7 @@ class ScreenCaptureService : Service() {
         fun isRunning(): Boolean = running.get()
     }
 
+    private var sessionStartedAtEpochMs: Long = 0L
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -190,6 +191,7 @@ class ScreenCaptureService : Service() {
             Log.w(TAG, "Capture resource release failed: $name", error)
         }
         captureDiagnostics.reset()
+        sessionStartedAtEpochMs = System.currentTimeMillis()
         passiveFramePolicy.reset()
         if (passiveMode) Log.i(TAG, "passive_capture_start mode=${if (passiveOcrEnabled) "read_only_ocr_enabled" else "metadata_only_ocr_off"}")
         captureCancelled.set(false)
@@ -690,6 +692,45 @@ class ScreenCaptureService : Service() {
                 "passiveExceptionCount=${stats.passiveExceptionCount} " +
                 "resourceReleaseFailureCount=${stats.resourceReleaseFailureCount} " +
                 "ocrMode=${if (passiveOcrEnabled) "enabled" else "off"}")
+            try {
+                val appInfo = packageManager.getPackageInfo(packageName, 0)
+                val payload = GitHubDiagnosticPayload(
+                    appVersion = appInfo.versionName ?: "unknown",
+                    buildId = appInfo.longVersionCode.toString(),
+                    startedAtEpochMs = sessionStartedAtEpochMs.coerceAtLeast(0L),
+                    stoppedAtEpochMs = System.currentTimeMillis(),
+                    passiveMode = true,
+                    ocrInvocationCount = stats.ocrInvocationCount,
+                    framesAcquired = stats.framesAcquired,
+                    framesAnalyzed = stats.framesAnalyzed,
+                    framesDropped = stats.framesDropped,
+                    dropRatio = stats.dropRatio,
+                    lastFrameId = stats.lastFrameId,
+                    lastFrameWidth = stats.lastFrameWidth,
+                    lastFrameHeight = stats.lastFrameHeight,
+                    lastFrameOrientation = stats.lastFrameOrientation,
+                    lastAnalysisLatencyMs = stats.lastAnalysisLatencyMs,
+                    maxAnalysisLatencyMs = stats.maxAnalysisLatencyMs,
+                    totalAnalysisLatencyMs = stats.totalAnalysisLatencyMs,
+                    heapUsedBytes = stats.sampledHeapUsedBytes,
+                    peakHeapUsedBytes = stats.peakSampledHeapUsedBytes,
+                    heapCommittedBytes = stats.sampledHeapCommittedBytes,
+                    nativeHeapAllocatedBytes = stats.nativeHeapAllocatedBytes,
+                    nativeHeapSizeBytes = stats.nativeHeapSizeBytes,
+                    nativeHeapFreeBytes = stats.nativeHeapFreeBytes,
+                    nativePssKb = stats.nativePssKb,
+                    graphicsPssKb = stats.graphicsPssKb,
+                    callbacksSuppressedAfterStop = stats.callbacksSuppressedAfterStop,
+                    passiveExceptionCount = stats.passiveExceptionCount,
+                    resourceReleaseFailureCount = stats.resourceReleaseFailureCount,
+                    stopCompleted = true
+                )
+                if (GitHubDiagnosticQueue(applicationContext).enqueue(payload)) {
+                    Log.i(TAG, "passive_diagnostic_queued session=${payload.sessionId}")
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "passive_diagnostic_queue_failed type=${error.javaClass.simpleName}")
+            }
         }
     }
 
