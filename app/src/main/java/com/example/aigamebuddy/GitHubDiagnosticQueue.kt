@@ -41,7 +41,9 @@ internal class GitHubDiagnosticQueue(context: Context) {
     /** Pending records whose one-shot POST attempt is already consumed or ambiguous. */
     @Synchronized
     fun heldForReconciliationCount(): Int = prefs.all.keys.count { key ->
-        key.startsWith(ATTEMPT_PREFIX) && prefs.contains(SESSION_PREFIX + key.removePrefix(ATTEMPT_PREFIX))
+        key.startsWith(ATTEMPT_PREFIX) &&
+            prefs.contains(SESSION_PREFIX + key.removePrefix(ATTEMPT_PREFIX)) &&
+            !prefs.contains(RECEIPT_PREFIX + key.removePrefix(ATTEMPT_PREFIX))
     }
 
     @Synchronized
