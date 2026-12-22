@@ -193,8 +193,10 @@ class MainActivity : ComponentActivity() {
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Nonaktifkan dan Hapus Token") }
-                        Text("Antrean lokal: ${diagnosticQueue.pendingCount()} laporan belum terkirim.")
-                        Text("Tertahan untuk pemeriksaan: ${diagnosticQueue.heldForReconciliationCount()} laporan. Pengiriman ulang otomatis diblokir untuk mencegah Issue ganda.")
+                        val pendingDiagnostics = diagnosticQueue.pendingCount()
+                        val heldDiagnostics = diagnosticQueue.heldForReconciliationCount()
+                        Text("Menunggu upload: ${(pendingDiagnostics - heldDiagnostics).coerceAtLeast(0)} laporan.")
+                        Text("Tertahan untuk pemeriksaan: $heldDiagnostics laporan. Pengiriman ulang otomatis diblokir untuk mencegah Issue ganda.")
 
                         OutlinedTextField(
                             value = command,
