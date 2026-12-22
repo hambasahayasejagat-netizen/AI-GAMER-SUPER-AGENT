@@ -1,0 +1,44 @@
+name: AI Universal Game Player - Debug Build
+
+on:
+  push:
+    branches:
+      - work/ai-universal-game-player-bootstrap
+    paths:
+      - "universal-game-player/**"
+      - ".github/workflows/universal-game-player-debug.yml"
+  pull_request:
+    paths:
+      - "universal-game-player/**"
+      - ".github/workflows/universal-game-player-debug.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build debug APK
+        run: gradle --no-daemon --stacktrace -p universal-game-player :app:assembleDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-universal-game-player-debug
+          path: universal-game-player/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
