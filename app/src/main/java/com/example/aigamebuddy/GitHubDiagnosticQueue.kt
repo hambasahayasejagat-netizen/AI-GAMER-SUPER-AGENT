@@ -20,7 +20,8 @@ internal class GitHubDiagnosticQueue(context: Context) {
     @Synchronized
     fun enqueue(payload: GitHubDiagnosticPayload): Boolean {
         if (!prefs.getBoolean(KEY_ENABLED, false)) return false
-        val json = payload.toJson()
+        require(payload.passiveMode && payload.stopCompleted) { "Only completed passive sessions may be queued" }
+        val json = payload.toIssueBody()
         require(json.toByteArray(Charsets.UTF_8).size <= MAX_PAYLOAD_BYTES) { "Diagnostic payload too large" }
         val key = SESSION_PREFIX + payload.sessionId
         if (prefs.contains(key)) {
