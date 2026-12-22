@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity() {
                             onClick = {
                                 try {
                                     GitHubTokenStore(this@MainActivity).save(githubToken)
+                                    diagnosticQueue.reschedulePending()
                                     githubToken = ""
                                     uploaderConfigured = true
                                     Toast.makeText(this@MainActivity, "Token terenkripsi tersimpan di Android Keystore.", Toast.LENGTH_LONG).show()
