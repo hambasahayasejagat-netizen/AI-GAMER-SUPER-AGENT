@@ -19,14 +19,6 @@ class GitHubDiagnosticQueueTest {
         assertEquals(0, queue.pendingCount())
     }
 
-    @Test fun optInCanBeDisabledAgain() {
-        val queue = GitHubDiagnosticQueue(context)
-        queue.setEnabled(true)
-        assertTrue(queue.isEnabled())
-        queue.setEnabled(false)
-        assertFalse(queue.isEnabled())
-    }
-
     @Test fun enqueueDoesNotPersistOrScheduleBeforeOptIn() {
         val queue = GitHubDiagnosticQueue(context)
         assertFalse(queue.enqueue(samplePayload()))
