@@ -696,7 +696,7 @@ class ScreenCaptureService : Service() {
                 val appInfo = packageManager.getPackageInfo(packageName, 0)
                 val payload = GitHubDiagnosticPayload(
                     appVersion = appInfo.versionName ?: "unknown",
-                    buildId = appInfo.longVersionCode.toString(),
+                    buildId = appInfo.versionCode.toString(),
                     startedAtEpochMs = sessionStartedAtEpochMs.coerceAtLeast(0L),
                     stoppedAtEpochMs = System.currentTimeMillis(),
                     passiveMode = true,
