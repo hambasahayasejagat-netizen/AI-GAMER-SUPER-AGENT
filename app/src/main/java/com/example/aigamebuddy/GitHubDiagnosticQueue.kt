@@ -62,10 +62,12 @@ internal class GitHubDiagnosticQueue(context: Context) {
 
     @Synchronized
     internal fun markUploaded(sessionId: String, issueUrl: String) {
-        prefs.edit()
-            .remove(SESSION_PREFIX + sessionId)
-            .putString(RECEIPT_PREFIX + sessionId, issueUrl.take(300))
-            .apply()
+        check(
+            prefs.edit()
+                .remove(SESSION_PREFIX + sessionId)
+                .putString(RECEIPT_PREFIX + sessionId, issueUrl.take(300))
+                .commit()
+        ) { "Unable to persist upload receipt" }
     }
 
     internal fun isUploaded(sessionId: String): Boolean = prefs.contains(RECEIPT_PREFIX + sessionId)
