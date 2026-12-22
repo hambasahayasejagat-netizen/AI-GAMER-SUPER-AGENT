@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Android Regression Tests
 
 on:
   push:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test:
-    name: Regression tests and unsigned-release-isolated debug APK
+    name: Regression tests only
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -58,28 +58,6 @@ jobs:
           grep -Fq 'private const val WINDOW_SIZE = 3' app/src/main/java/com/example/aigamebuddy/CryptoHexPassiveFrameObserver.kt
       - name: Run regression suite
         run: gradle --no-daemon --no-parallel :app:testDebugUnitTest
-      - name: Assemble debug APK only
-        run: gradle --no-daemon --no-parallel :app:assembleDebug
-      - name: Verify debug APK output
-        id: apk
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK"
-          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
-          sha256sum "$APK" | tee "$RUNNER_TEMP/debug-apk.sha256"
-          if command -v apksigner >/dev/null 2>&1; then
-            apksigner verify "$APK"
-          fi
-      - name: Upload debug APK for passive-observation testing
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ai-gamer-debug-observation-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 3
       - name: Upload unit test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
