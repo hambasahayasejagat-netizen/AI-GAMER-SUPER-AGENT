@@ -45,17 +45,24 @@ internal class GitHubDiagnosticUploadWorker(
         return try {
             client.newCall(request).execute().use { response ->
                 when {
-                    response.isSuccessful -> {
-                        val issueUrl = JSONObject(response.body?.string().orEmpty()).optString("html_url")
-                        if (issueUrl.startsWith("https://github.com/$OWNER/$REPOSITORY/issues/")) {
+                    response.code == 201 -> {
+                        val body = JSONObject(response.body?.string().orEmpty())
+                        val issueNumber = body.optInt("number", 0)
+                        val issueUrl = body.optString("html_url")
+                        if (GitHubUploadResponsePolicy.isCreated(response.code, issueNumber, issueUrl)) {
                             queue.markUploaded(sessionId, issueUrl)
                             Result.success()
                         } else {
-                            Result.retry()
+                            // Do not blindly POST again after an ambiguous 2xx response:
+                            // GitHub may already have created the Issue.
+                            Result.failure()
                         }
                     }
-                    response.code == 408 || response.code == 429 || response.code >= 500 ||
-                        (response.code == 403 && (response.header("X-RateLimit-Remaining") == "0" || response.header("Retry-After") != null)) -> Result.retry()
+                    GitHubUploadResponsePolicy.shouldRetry(
+                        response.code,
+                        response.header("X-RateLimit-Remaining"),
+                        response.header("Retry-After")
+                    ) -> Result.retry()
                     else -> Result.failure()
                 }
             }
